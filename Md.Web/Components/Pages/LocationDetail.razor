@@ -1,0 +1,735 @@
+@page "/locations/new"
+@page "/locations/{Code}"
+@inherits MdPage
+@inject LocationService Svc
+@inject CrosswalkService Xref
+@inject SourceCatalog Catalog
+
+<PageTitle>MD · @(IsNew ? "New location" : _loc?.LocationName ?? Code)</PageTitle>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb"><a href="locations">Locations</a> / @(IsNew ? "New" : Code)</div>
+            <h1>
+                @(IsNew ? "New location" : _loc?.LocationName)
+                @if (_loc != null && !IsNew) { <Chip Value="@_loc.LifecycleStatus" /> }
+            </h1>
+            @if (_loc != null && !IsNew)
+            {
+                <p><span class="mono">@_loc.LocationCode</span> · legacy <span class="mono">@(_loc.LegacyLocationCode ?? "—")</span> · @_loc.LocationClass</p>
+            }
+            else
+            {
+                <p>The LOC- code is given by the database when you save.</p>
+            }
+        </div>
+        @if (_loc != null && !IsNew && Me.CanEditLocations)
+        {
+            <div class="btns">
+                @if (_loc.LifecycleStatus == "Closed")
+                {
+                    <button class="btn" type="button" @onclick="@(() => { _dlg = "reopen"; _dlgReason = null; })">Reopen</button>
+                }
+                else
+                {
+                    <button class="btn danger" type="button" @onclick="@(() => { _dlg = "retire"; _dlgReason = null; _dlgSucc = null; })">Close (retire)</button>
+                }
+            </div>
+        }
+    </div>
+
+    @if (Loading && _loc == null)
+    {
+        <div class="loading">Loading…</div>
+    }
+    else if (_loc == null)
+    {
+        <div class="empty">Location @Code was not found.</div>
+    }
+    else
+    {
+        @if (!IsNew)
+        {
+            <div class="tabs" role="tablist">
+                @foreach (var (k, t, n) in Tabs())
+                {
+                    <button type="button" role="tab" class="@(_tab == k ? "on" : null)" @onclick="@(() => _tab = k)">@t@if (n != null) { <span class="n">@n</span> }</button>
+                }
+            </div>
+        }
+
+        @if (_tab == "attr" || IsNew)
+        {
+            <div class="panel">
+                <div class="ph"><h2>Attributes</h2>
+                    @if (!Me.CanEditLocations) { <span class="chip neutral">Read only</span> }
+                </div>
+                <div class="pb">
+                    <div class="form">
+                        <div class="field span2"><label class="label">Name <span class="req">*</span></label>
+                            <input @bind="_e.LocationName" disabled="@(!Me.CanEditLocations)" maxlength="400" />
+                            <span class="hint">AIMS name without "AmSpec - "</span></div>
+                        <div class="field"><label class="label">Class <span class="req">*</span></label>
+                            <select @bind="_e.LocationClass" disabled="@(!Me.CanEditLocations)">
+                                @foreach (var c in Codes.LocationClass.All) { <option value="@c">@c</option> }
+                            </select>
+                            <span class="hint">@Codes.LocationClass.Hint(_e.LocationClass)</span></div>
+                        <div class="field"><label class="label">Lifecycle</label>
+                            <select @bind="_e.LifecycleStatus" disabled="@(!Me.CanEditLocations || (!IsNew && _loc.LifecycleStatus == "Closed"))">
+                                @foreach (var s in Codes.Lifecycle.Where(s => s != "Closed" || _e.LifecycleStatus == "Closed")) { <option value="@s">@s</option> }
+                            </select>
+                            <span class="hint">Use Close (retire) to close - never delete</span></div>
+
+                        <div class="field"><label class="label">Country @if (CountryRequired) { <span class="req">*</span> }</label>
+                            <select @bind="_e.CountryIso3" disabled="@(!Me.CanEditLocations)">
+                                <option value="">—</option>
+                                @foreach (var c in _countries) { <option value="@c.Iso3">@c.Iso3 · @c.CountryName</option> }
+                            </select>
+                            @if (!CountryRequired) { <span class="hint">Not required for a Geo-node pool or a closed row</span> }</div>
+                        <div class="field"><label class="label">Region</label>
+                            <select @bind="_e.RegionCode" disabled="@(!Me.CanEditLocations)">
+                                <option value="">—</option>
+                                @foreach (var r in _regions.Where(r => _e.CountryIso3 == null || r.CountryIso3 == _e.CountryIso3 || r.RegionCode == _e.RegionCode)) { <option value="@r.RegionCode">@r.RegionCode · @r.RegionName</option> }
+                            </select></div>
+                        <div class="field"><label class="label">Area</label>
+                            <select @bind="_e.AreaCode" disabled="@(!Me.CanEditLocations || _areas.Count == 0)">
+                                <option value="">—</option>
+                                @foreach (var a in _areas.Where(a => _e.RegionCode == null || a.RegionCode == _e.RegionCode)) { <option value="@a.AreaCode">@a.AreaName</option> }
+                            </select>
+                            @if (_areas.Count == 0) { <span class="hint">No areas defined yet (empty by design)</span> }</div>
+                        <div class="field"><label class="label">Overhead level @if (NeedsOh) { <span class="req">*</span> }</label>
+                            <select @bind="_e.OverheadLevel" disabled="@(!Me.CanEditLocations || !NeedsOh)">
+                                <option value="">—</option>
+                                @foreach (var o in Codes.OverheadLevels) { <option value="@o">@o</option> }
+                            </select>
+                            <span class="hint">Only OVERHEAD and VIRTUAL</span></div>
+
+                        <div class="field"><label class="label">Parent location</label>
+                            <LocPicker @bind-Value="_e.ParentLocationCode" Options="_opts" Disabled="@(!Me.CanEditLocations)" />
+                            <span class="hint">@NameOf(_e.ParentLocationCode)</span></div>
+                        <div class="field"><label class="label">Roll-up main</label>
+                            <LocPicker @bind-Value="_e.RollupMainCode" Options="_opts" Disabled="@(!Me.CanEditLocations)" />
+                            <span class="hint">@(_e.RollupMainCode == _e.LocationCode && !IsNew ? "itself (revenue owner)" : NameOf(_e.RollupMainCode))</span></div>
+                        <div class="field"><label class="label">Successor</label>
+                            <LocPicker @bind-Value="_e.SuccessorLocationCode" Options="_opts" Disabled="@(!Me.CanEditLocations || (_e.LifecycleStatus != "Closed" && _e.LocationClass != "HISTORIC"))" />
+                            <span class="hint">@(NameOf(_e.SuccessorLocationCode) ?? "Closed / HISTORIC rows only")</span></div>
+                        <div class="field"><label class="label">Overhead node</label>
+                            <input @bind="_e.OverheadNode" disabled="@(!Me.CanEditLocations)" maxlength="30" /></div>
+
+                        <div class="field"><label class="label">Budget unit</label>
+                            <input @bind="_e.BudgetUnit" list="bu" disabled="@(!Me.CanEditLocations)" maxlength="120" />
+                            <datalist id="bu">@foreach (var b in _budgetUnits) { <option value="@b" /> }</datalist></div>
+                        <div class="field"><label class="label">Home currency</label>
+                            <input @bind="_e.HomeCurrency" disabled="@(!Me.CanEditLocations)" maxlength="3" style="text-transform:uppercase" /></div>
+                        <div class="field"><label class="label">Time zone (Windows id)</label>
+                            <input @bind="_e.TimeZone" list="tz" disabled="@(!Me.CanEditLocations)" maxlength="60" />
+                            <datalist id="tz">@foreach (var t in _timeZones) { <option value="@t" /> }</datalist></div>
+                        <div class="field"><label class="label">Has a lab</label>
+                            <select @bind="_e.HasLab" disabled="@(!Me.CanEditLocations)">
+                                <option value="">Not checked</option>
+                                @if (_loc.HasLab == "0") { <option value="0">Not checked (legacy 0)</option> }
+                                <option value="Y">Yes</option>
+                                <option value="N">No</option>
+                            </select>
+                            <span class="hint">Three-valued: empty means nobody has checked</span></div>
+
+                        <div class="field"><label class="label">Office S-number</label>
+                            <input @bind="_e.OfficeSnumber" disabled="@(!Me.CanEditLocations)" maxlength="20" /></div>
+                        <div class="field span2"><label class="label">Notes</label>
+                            <input @bind="_e.Notes" disabled="@(!Me.CanEditLocations)" maxlength="800" /></div>
+                        <div class="field"><label class="label">Legacy georegion<span class="ro">read only</span></label>
+                            <input value="@_loc.LegacyGeoregion" disabled /></div>
+                    </div>
+                </div>
+                @if (!IsNew)
+                {
+                    <div class="strip" title="Codes and flags are system-maintained: the crosswalk primary APPROVED row and the child rows drive them">
+                        <span>Legacy code <b>@(_loc.LegacyLocationCode ?? "—")</b></span>
+                        <span>AIMS office <b>@(_loc.AimsOfficeId?.ToString() ?? "—")</b></span>
+                        <span>NetSuite <b>@(_loc.NetsuiteCode?.ToString() ?? "—")</b></span>
+                        <span>X3 office <b>@(_loc.X3OfficeNumber?.ToString() ?? "—")</b></span>
+                        <span>Default division <b>@(_loc.DefaultDivisionCode ?? "—")</b></span>
+                        <span>Multi-division <b>@Yn(_loc.MultiDivision)</b></span>
+                        <span>Multi-team <b>@Yn(_loc.MultiTeam)</b></span>
+                        <span>Division split <b>@Yn(_loc.DivisionSplit)</b></span>
+                        <span>AIMS operated <b>@Yn(_loc.AimsOperated)</b></span>
+                        <span>Revenue centre <b>@Yn(_loc.RevenueCentre)</b></span>
+                        <span class="crumb">read only · system maintained</span>
+                    </div>
+                }
+                @if (Me.CanEditLocations)
+                {
+                    <div class="pb">
+                        <div class="filters">
+                            <div class="field" style="flex:1"><label class="label">Reason for the change</label>
+                                <input @bind="_reason" placeholder="e.g. renamed in AIMS 2026-12; ticket ref" maxlength="400" /></div>
+                            <button class="btn primary" type="button" disabled="@_busy" @onclick="SaveAsync">@(IsNew ? "Create location" : "Save")</button>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+        else if (_tab == "div")
+        {
+            <div class="panel">
+                <div class="ph"><h2>Divisions</h2><span class="crumb">md.map_location_division · exactly one default</span>
+                    @if (Me.CanEditLocations) { <button class="btn sm primary" type="button" @onclick="NewDivision">Add division</button> }
+                </div>
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>Division</th><th>Default</th><th>Reports under</th><th>Cost split</th><th>Revenue system</th><th>Local key</th><th>From</th><th>To</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var d in _divs)
+                            {
+                                <tr class="@(Ended(d.ValidTo) ? "muted" : null)">
+                                    <td class="mono"><b>@d.DivisionCode</b></td>
+                                    <td>@if (d.IsDefault) { <span class="chip ok">default</span> }</td>
+                                    <td class="mono">@d.ReportsUnderDivisionCode</td><td>@d.CostSplitBasis</td><td>@d.RevenueSystem</td><td class="mono">@d.LocalSystemKey</td>
+                                    <td class="mono">@d.ValidFrom.ToString("yyyy-MM-dd")</td><td class="mono">@(d.ValidTo?.ToString("yyyy-MM-dd") ?? "open")</td>
+                                    <td class="r">@if (Me.CanEditLocations) { <button class="btn sm" type="button" @onclick="@(() => EditDivision(d))">Edit</button> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (_divs.Count == 0) { <div class="empty">No divisions.</div> }
+                </div>
+            </div>
+        }
+        else if (_tab == "team")
+        {
+            <div class="panel">
+                <div class="ph"><h2>Teams</h2><span class="crumb">md.map_location_team</span>
+                    @if (Me.CanEditLocations) { <button class="btn sm primary" type="button" @onclick="NewTeam">Add team</button> }
+                </div>
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>Team</th><th>Name</th><th>Primary</th><th>Legacy S-number</th><th>From</th><th>To</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var t in _teams)
+                            {
+                                <tr class="@(Ended(t.ValidTo) ? "muted" : null)">
+                                    <td class="mono"><b>@t.TeamCode</b></td><td>@_teamNames.GetValueOrDefault(t.TeamCode)</td>
+                                    <td>@if (t.IsPrimary) { <span class="chip ok">primary</span> }</td><td class="mono">@t.LegacySnumber</td>
+                                    <td class="mono">@t.ValidFrom.ToString("yyyy-MM-dd")</td><td class="mono">@(t.ValidTo?.ToString("yyyy-MM-dd") ?? "open")</td>
+                                    <td class="r">@if (Me.CanEditLocations) { <button class="btn sm" type="button" @onclick="@(() => EditTeam(t))">Edit</button> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (_teams.Count == 0) { <div class="empty">No teams.</div> }
+                </div>
+            </div>
+        }
+        else if (_tab == "xref")
+        {
+            <div class="panel">
+                <div class="ph"><h2>Crosswalk rows</h2><span class="crumb">What each source system calls this location</span>
+                    <div class="btns">
+                        @if (Me.CanReviewAny) { <button class="btn sm primary" type="button" @onclick="@(() => OpenMap(null))">Add mapping</button> }
+                        <a class="btn sm" href="locations/crosswalk?loc=@_loc.LocationCode">Open in the review queue</a>
+                    </div></div>
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>Source</th><th>Value</th><th>Key / id</th><th>BL</th><th>Primary</th><th>Method</th><th>Confidence</th><th>Status</th><th>Approved by</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var s in _xref)
+                            {
+                                <tr>
+                                    <td class="mono"><b>@s.SourceSystem</b></td><td class="wraptext">@s.SourceValue</td>
+                                    <td class="mono crumb">@(s.SourceId?.ToString() ?? s.SourceKey)</td><td>@s.BusinessLine</td>
+                                    <td>@if (s.IsPrimary) { <span class="chip info">primary</span> }</td><td class="mono">@s.MatchMethod</td>
+                                    <td><Chip Value="@s.Confidence" /></td><td><Chip Value="@s.Status" /></td>
+                                    <td>@(s.ApprovedBy ?? (s.Status == "APPROVED" ? "generator" : ""))</td>
+                                    <td class="r" style="white-space:nowrap">
+                                        @if (Me.CanReview(_srcGroups.GetValueOrDefault(s.SourceSystem)))
+                                        {
+                                            <button class="btn sm" type="button" @onclick="@(() => OpenMap(s))">Edit</button>
+                                            <button class="btn sm ghost" type="button" title="Take this value off the location (the row stays, UNMAPPED)" @onclick="@(() => { _unmap = s; _dlgReason = null; })">Remove</button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (_xref.Count == 0) { <div class="empty">No crosswalk rows point at this location.</div> }
+                </div>
+            </div>
+        }
+        else if (_tab == "alias")
+        {
+            <div class="panel">
+                <div class="ph"><h2>Aliases</h2><span class="crumb">md.map_location_alias · one alias points at one location per scope</span></div>
+                @if (Me.CanEditLocations)
+                {
+                    <div class="pb">
+                        <div class="filters">
+                            <div class="field" style="flex:1;min-width:220px"><label class="label">Alias</label><input @bind="_alias.Alias" maxlength="400" /></div>
+                            <div class="field"><label class="label">Type</label>
+                                <select @bind="_alias.AliasType">@foreach (var t in Codes.AliasTypes) { <option value="@t">@t</option> }</select></div>
+                            <div class="field"><label class="label">Scope</label>
+                                <select @bind="_alias.Scope"><option value="GLOBAL">GLOBAL</option>@foreach (var s in _sources) { <option value="@s">@s</option> }</select></div>
+                            <div class="field"><label class="label">From</label><input type="date" @bind="_alias.ValidFrom" /></div>
+                            <div class="field"><label class="label">To</label><input type="date" @bind="_alias.ValidTo" /></div>
+                            <button class="btn primary" type="button" @onclick="AddAliasAsync">Add alias</button>
+                        </div>
+                    </div>
+                }
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>Alias</th><th>Type</th><th>Scope</th><th>From</th><th>To</th><th>Added by</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var a in _aliases)
+                            {
+                                <tr>
+                                    <td><b>@a.Alias</b></td><td class="mono">@a.AliasType</td><td class="mono">@a.Scope</td>
+                                    <td class="mono">@a.ValidFrom?.ToString("yyyy-MM-dd")</td><td class="mono">@a.ValidTo?.ToString("yyyy-MM-dd")</td>
+                                    <td class="crumb">@a.CreatedBy · @a.CreatedUtc.ToString("yyyy-MM-dd")</td>
+                                    <td class="r">@if (Me.CanEditLocations) { <button class="btn sm ghost" type="button" @onclick="@(() => RemoveAliasAsync(a))">Remove</button> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (_aliases.Count == 0) { <div class="empty">No aliases yet. The 804 QHSE aliases are not migrated (22 resolve to more than one location).</div> }
+                </div>
+            </div>
+        }
+        else if (_tab == "hist")
+        {
+            <div class="panel">
+                <div class="ph"><h2>History</h2><span class="crumb">Every saved version (system-versioned table) and the change log</span></div>
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>From (UTC)</th><th>To (UTC)</th><th>By</th><th>Reason</th><th>What changed</th></tr></thead>
+                        <tbody>
+                            @for (var i = 0; i < _hist.Count; i++)
+                            {
+                                var v = _hist[i];
+                                var prev = i + 1 < _hist.Count ? _hist[i + 1].Row : null;
+                                <tr class="vtop">
+                                    <td class="mono">@v.ValidFrom.ToString("yyyy-MM-dd HH:mm")</td>
+                                    <td class="mono">@(v.ValidTo.Year >= 9999 ? "current" : v.ValidTo.ToString("yyyy-MM-dd HH:mm"))</td>
+                                    <td>@(v.Row.ModifiedBy ?? "load")</td><td class="wraptext">@v.Row.ChangeReason</td>
+                                    <td class="wraptext">@(prev == null ? "first version" : DiffText(prev, v.Row))</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="ph"><h2>Change log</h2><span class="crumb">md.app_change_log (location, divisions, teams, aliases)</span></div>
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>When (UTC)</th><th>By</th><th>Table</th><th>Field</th><th>Old</th><th>New</th><th>Reason</th></tr></thead>
+                        <tbody>
+                            @foreach (var c in _log)
+                            {
+                                <tr><td class="mono">@c.ChangedUtc.ToString("yyyy-MM-dd HH:mm")</td><td>@c.ChangedBy</td><td class="mono">@c.Entity</td><td class="mono">@c.FieldName</td>
+                                    <td class="wraptext">@c.OldValue</td><td class="wraptext">@c.NewValue</td><td class="wraptext">@c.Reason</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                    @if (_log.Count == 0) { <div class="empty">No changes logged by the app yet.</div> }
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@* ---------------------------------------------------------------- dialogs *@
+@if (_dlg == "retire" && _loc != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>Close @_loc.LocationName</h2></div>
+        <div class="pb stack">
+            <p class="crumb">Retire, never delete: the row stays and crosswalk rows keep resolving to it. Point at a successor when the activity moved.</p>
+            <div class="field"><label class="label">Successor</label><LocPicker @bind-Value="_dlgSucc" Options="_openOpts" /><span class="hint">@NameOf(_dlgSucc)</span></div>
+            <div class="field"><label class="label">Reason <span class="req">*</span></label><input @bind="_dlgReason" maxlength="400" /></div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _dlg = null)">Cancel</button>
+                <button class="btn danger" type="button" @onclick="RetireAsync">Close location</button></div>
+        </div>
+    </div></div>
+}
+@if (_dlg == "reopen" && _loc != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>Reopen @_loc.LocationName</h2></div>
+        <div class="pb stack">
+            <div class="field"><label class="label">New status</label>
+                <select @bind="_dlgStatus">@foreach (var s in Codes.Lifecycle.Where(s => s != "Closed")) { <option value="@s">@s</option> }</select></div>
+            <div class="field"><label class="label">Reason <span class="req">*</span></label><input @bind="_dlgReason" maxlength="400" /></div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _dlg = null)">Cancel</button>
+                <button class="btn primary" type="button" @onclick="ReopenAsync">Reopen</button></div>
+        </div>
+    </div></div>
+}
+@if (_dlg == "div" && _div != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>@(_divNew ? "Add division" : $"Division {_div.DivisionCode}")</h2></div>
+        <div class="pb stack">
+            <div class="form">
+                <div class="field"><label class="label">Division code</label><input @bind="_div.DivisionCode" disabled="@(!_divNew)" maxlength="10" list="divs" />
+                    <datalist id="divs">@foreach (var d in _divCodes) { <option value="@d" /> }</datalist></div>
+                <div class="field"><label class="label">Reports under</label><input @bind="_div.ReportsUnderDivisionCode" maxlength="10" list="divs" /></div>
+                <div class="field"><label class="label">Cost split</label>
+                    <select @bind="_div.CostSplitBasis">@foreach (var c in Codes.CostSplitBasis) { <option value="@c">@c</option> }</select></div>
+                <div class="field inline" style="align-self:end"><input type="checkbox" @bind="_div.IsDefault" id="isdef" /><label for="isdef">Default division</label></div>
+                <div class="field"><label class="label">Revenue system</label><input @bind="_div.RevenueSystem" maxlength="20" /></div>
+                <div class="field"><label class="label">Local system key</label><input @bind="_div.LocalSystemKey" maxlength="200" /></div>
+                <div class="field"><label class="label">Valid from</label><input type="date" @bind="_div.ValidFrom" disabled="@(!_divNew)" /></div>
+                <div class="field"><label class="label">Valid to</label><input type="date" @bind="_div.ValidTo" /><span class="hint">Set to end the division</span></div>
+            </div>
+            <div class="field"><label class="label">Reason</label><input @bind="_dlgReason" maxlength="400" /></div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _dlg = null)">Cancel</button>
+                <button class="btn primary" type="button" @onclick="SaveDivisionAsync">Save</button></div>
+        </div>
+    </div></div>
+}
+@if (_dlg == "team" && _team != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>@(_teamNew ? "Add team" : $"Team {_team.TeamCode}")</h2></div>
+        <div class="pb stack">
+            <div class="form">
+                <div class="field span2"><label class="label">Team</label>
+                    <select @bind="_team.TeamCode" disabled="@(!_teamNew)"><option value="">—</option>@foreach (var t in _teamNames) { <option value="@t.Key">@t.Key · @t.Value</option> }</select></div>
+                <div class="field"><label class="label">Legacy S-number</label><input @bind="_team.LegacySnumber" disabled="@(!_teamNew)" maxlength="20" /></div>
+                <div class="field inline" style="align-self:end"><input type="checkbox" @bind="_team.IsPrimary" id="isprim" /><label for="isprim">Primary</label></div>
+                <div class="field"><label class="label">Valid from</label><input type="date" @bind="_team.ValidFrom" disabled="@(!_teamNew)" /></div>
+                <div class="field"><label class="label">Valid to</label><input type="date" @bind="_team.ValidTo" /></div>
+            </div>
+            <div class="field"><label class="label">Reason</label><input @bind="_dlgReason" maxlength="400" /></div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _dlg = null)">Cancel</button>
+                <button class="btn primary" type="button" @onclick="SaveTeamAsync">Save</button></div>
+        </div>
+    </div></div>
+}
+
+@if (_map != null)
+{
+    <div class="dialog"><div class="panel wide">
+        <div class="ph"><h2>@(_map.ReplaceMapSk == null ? "Add mapping" : "Edit mapping") · @_loc?.LocationName</h2></div>
+        <div class="pb stack">
+            <div class="form">
+                <div class="field span2"><label class="label">Source system</label>
+                    <select value="@_map.Source" disabled="@(_map.ReplaceMapSk != null)" @onchange="@(e => PickSourceAsync(e.Value?.ToString()))">
+                        <option value="">—</option>
+                        @foreach (var g in _srcGroups.Where(x => Me.CanReview(x.Value)).OrderBy(x => x.Key)) { <option value="@g.Key">@g.Key @(g.Value != null ? "· " + g.Value : "")</option> }
+                    </select></div>
+                <div class="field span2"><label class="label">Find a value</label>
+                    <input @bind="_map.Filter" @bind:event="oninput" placeholder="type part of the name, key or id" disabled="@(_map.Source == null)" /></div>
+                <div class="field span4"><label class="label">Value in @(_map.Source ?? "the source") <span class="req">*</span>
+                        @if (_liveFrom != null) { <span class="chip ok" style="margin-left:6px">live from @_liveFrom</span> }
+                        else if (_map.Source != null) { <span class="chip neutral" style="margin-left:6px">from the crosswalk - @_map.Source is not in AmspecMDM</span> }</label>
+                    <select size="12" value="@_map.Pick" @onchange="@(e => _map.Pick = int.TryParse(e.Value?.ToString(), out var n) ? n : null)" disabled="@(_map.Source == null)" style="font-family:var(--f-body)">
+                        @foreach (var (label, list) in ValueGroups())
+                        {
+                            @if (list.Count > 0)
+                            {
+                                <optgroup label="@($"{label} ({list.Count})")">
+                                    @foreach (var v in list) { <option value="@_values.IndexOf(v)" title="@v.Detail">@OptText(v)</option> }
+                                </optgroup>
+                            }
+                        }
+                    </select>
+                    <span class="hint">@ChosenHint()</span></div>
+                <div class="field"><label class="label">Business line</label>
+                    <select @bind="_map.Bl">@foreach (var b in Codes.Xref.BusinessLine) { <option value="@b">@b</option> }</select></div>
+                <div class="field"><label class="label">Status</label>
+                    <select @bind="_map.Status"><option value="APPROVED">Approved (by you)</option><option value="TO_REVIEW">To review</option></select></div>
+                <div class="field inline" style="align-self:end"><input type="checkbox" id="mprim" @bind="_map.Primary" /><label for="mprim">Primary row for this source</label></div>
+                <div class="field span4"><label class="label">Reason / note</label><input @bind="_map.Reason" maxlength="800" placeholder="kept on the row and in the change log" /></div>
+            </div>
+            @if (_map.ReplaceMapSk != null && Chosen != null && Chosen.MapSk != _map.ReplaceMapSk)
+            {
+                <div class="note info"><b>Replace:</b> the current value is taken off this location (kept as UNMAPPED with your reason) and the chosen value is mapped here.</div>
+            }
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _map = null)">Cancel</button>
+                <button class="btn primary" type="button" disabled="@(_map.Pick == null)" @onclick="SaveMapAsync">Save</button></div>
+        </div>
+    </div></div>
+}
+@if (_unmap != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>Remove @_unmap.SourceSystem value</h2></div>
+        <div class="pb stack">
+            <p>"<b>@(_unmap.SourceValue ?? _unmap.SourceKey)</b>" will no longer point at @_loc?.LocationName. The crosswalk row stays, as UNMAPPED, so it shows in the review queue.</p>
+            <div class="field"><label class="label">Reason <span class="req">*</span></label><input @bind="_dlgReason" maxlength="800" /></div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _unmap = null)">Cancel</button>
+                <button class="btn danger" type="button" @onclick="UnmapAsync">Remove</button></div>
+        </div>
+    </div></div>
+}
+
+@code {
+    [Parameter] public string? Code { get; set; }
+    private bool IsNew => string.IsNullOrEmpty(Code);
+    protected override string? RouteKey => Code;
+
+    private Location? _loc;
+    private Location _e = new();
+    private string _tab = "attr";
+    private string? _reason;
+    private bool _busy;
+    private List<Country> _countries = new();
+    private List<Region> _regions = new();
+    private List<Area> _areas = new();
+    private List<LocPicker.Opt> _opts = new(), _openOpts = new();
+    private Dictionary<string, string> _names = new();
+    private List<string> _budgetUnits = new(), _timeZones = new(), _sources = new(), _divCodes = new();
+    private List<LocationDivision> _divs = new();
+    private List<LocationTeam> _teams = new();
+    private Dictionary<string, string> _teamNames = new();
+    private List<LocationSource> _xref = new();
+    private List<LocationAlias> _aliases = new();
+    private List<LocationVersion> _hist = new();
+    private List<ChangeLog> _log = new();
+    private LocationAlias _alias = new();
+
+    private string? _dlg, _dlgReason, _dlgSucc, _dlgStatus = "Active";
+    private LocationDivision? _div;
+    private bool _divNew;
+    private LocationTeam? _team;
+    private bool _teamNew;
+
+    private bool NeedsOh => Codes.LocationClass.NeedsOverheadLevel.Contains(_e.LocationClass);
+    private bool CountryRequired => _e.OverheadLevel != "GEO_NODE" && _e.LifecycleStatus != "Closed";
+    private string? NameOf(string? code) => code == null ? null : _names.GetValueOrDefault(code);
+    private static string Yn(bool b) => b ? "Y" : "N";
+    private static bool Ended(DateOnly? to) => to != null && to < DateOnly.FromDateTime(DateTime.UtcNow);
+
+    private IEnumerable<(string, string, int?)> Tabs()
+    {
+        yield return ("attr", "Attributes", null);
+        yield return ("div", "Divisions", _divs.Count);
+        yield return ("team", "Teams", _teams.Count);
+        yield return ("xref", "Crosswalk", _xref.Count);
+        yield return ("alias", "Aliases", _aliases.Count);
+        yield return ("hist", "History", _hist.Count);
+    }
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _countries = await db.Countries.AsNoTracking().OrderBy(c => c.CountryName).ToListAsync();
+        _regions = await db.Regions.AsNoTracking().OrderBy(r => r.RegionCode).ToListAsync();
+        _areas = await db.Areas.AsNoTracking().OrderBy(a => a.AreaName).ToListAsync();
+        _opts = await LocationOptionsAsync();
+        _openOpts = _opts.Where(o => !o.Text.EndsWith("(closed)")).ToList();
+        _names = await db.Locations.AsNoTracking().ToDictionaryAsync(l => l.LocationCode, l => l.LocationName);
+        try { _budgetUnits = await Catalog.BudgetUnitsAsync(); }   // live from fin.dat_budget
+        catch { _budgetUnits = await db.Locations.Where(l => l.BudgetUnit != null).Select(l => l.BudgetUnit!).Distinct().OrderBy(x => x).ToListAsync(); }
+        _timeZones = await db.Locations.Where(l => l.TimeZone != null).Select(l => l.TimeZone!).Distinct().OrderBy(x => x).ToListAsync();
+        _sources = await db.SourceSystems.Select(s => s.SourceCode).OrderBy(x => x).ToListAsync();
+        var withRows = await db.Sources.Where(s => s.TargetLevel == "LOCATION").Select(s => s.SourceSystem).Distinct().ToListAsync();
+        _srcGroups = await db.SourceSystems.Where(s => withRows.Contains(s.SourceCode)).ToDictionaryAsync(s => s.SourceCode, s => s.SourceGroup);
+        _divCodes = await db.Divisions.Select(d => d.DivisionCode).Distinct().OrderBy(x => x).ToListAsync();
+        _teamNames = await db.Teams.AsNoTracking().OrderBy(t => t.TeamCode).ToDictionaryAsync(t => t.TeamCode, t => t.TeamName);
+
+        if (IsNew)
+        {
+            _loc = new Location { LocationClass = "MAIN", LifecycleStatus = "New" };
+            _e = new Location { LocationClass = "MAIN", LifecycleStatus = "New" };
+            return;
+        }
+        _loc = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.LocationCode == Code);
+        if (_loc == null) return;
+        _e = Clone(_loc);
+        _divs = await db.Divisions.AsNoTracking().Where(d => d.LocationCode == Code).OrderBy(d => d.ValidTo != null).ThenByDescending(d => d.IsDefault).ThenBy(d => d.DivisionCode).ToListAsync();
+        _teams = await db.LocationTeams.AsNoTracking().Where(t => t.LocationCode == Code).OrderBy(t => t.ValidTo != null).ThenBy(t => t.TeamCode).ToListAsync();
+        _xref = await db.Sources.AsNoTracking().Where(s => s.LocationCode == Code).OrderBy(s => s.SourceSystem).ThenBy(s => s.SourceValue).ToListAsync();
+        _aliases = await db.Aliases.AsNoTracking().Where(a => a.LocationCode == Code).OrderBy(a => a.Alias).ToListAsync();
+        _log = await db.ChangeLogs.AsNoTracking().Where(c => c.EntityKey == Code || c.EntityKey.StartsWith(Code + "|")).OrderByDescending(c => c.ChangedUtc).Take(300).ToListAsync();
+        _hist = await Svc.HistoryAsync(Code!);
+        _alias = new LocationAlias { LocationCode = Code!, AliasType = "OTHER", Scope = "GLOBAL" };
+    }
+
+    private static Location Clone(Location l) => new()
+    {
+        LocationSk = l.LocationSk, LocationCode = l.LocationCode, LegacyLocationCode = l.LegacyLocationCode, LocationName = l.LocationName,
+        LocationClass = l.LocationClass, LifecycleStatus = l.LifecycleStatus, ParentLocationCode = l.ParentLocationCode, RollupMainCode = l.RollupMainCode,
+        SuccessorLocationCode = l.SuccessorLocationCode, CountryIso3 = l.CountryIso3?.Trim(), RegionCode = l.RegionCode, AreaCode = l.AreaCode,
+        OverheadLevel = l.OverheadLevel, OverheadNode = l.OverheadNode, OfficeSnumber = l.OfficeSnumber, HomeCurrency = l.HomeCurrency?.Trim(),
+        TimeZone = l.TimeZone, BudgetUnit = l.BudgetUnit, HasLab = l.HasLab, Notes = l.Notes
+    };
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            string? code = null;
+            var ok = await RunAsync(async () => code = await Svc.SaveAsync(_e, _reason), IsNew ? "Location created." : "Saved.", reload: !IsNew);
+            if (ok)
+            {
+                _reason = null;
+                if (IsNew && code != null) Nav.NavigateTo($"locations/{code}");
+            }
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RetireAsync()
+    {
+        if (await RunAsync(() => Svc.RetireAsync(_loc!.LocationCode, _dlgSucc, _dlgReason ?? ""), "Location closed.")) _dlg = null;
+    }
+
+    private async Task ReopenAsync()
+    {
+        if (await RunAsync(() => Svc.ReopenAsync(_loc!.LocationCode, _dlgStatus ?? "Active", _dlgReason ?? ""), "Location reopened.")) _dlg = null;
+    }
+
+    private void NewDivision()
+    {
+        _div = new LocationDivision { LocationCode = Code!, CostSplitBasis = "NONE", ValidFrom = DateOnly.FromDateTime(DateTime.UtcNow), IsDefault = _divs.All(d => Ended(d.ValidTo)) };
+        _divNew = true; _dlgReason = null; _dlg = "div";
+    }
+
+    private void EditDivision(LocationDivision d)
+    {
+        _div = new LocationDivision { LocationCode = d.LocationCode, DivisionCode = d.DivisionCode, IsDefault = d.IsDefault, ReportsUnderDivisionCode = d.ReportsUnderDivisionCode,
+            CostSplitBasis = d.CostSplitBasis, RevenueSystem = d.RevenueSystem, LocalSystemKey = d.LocalSystemKey, ValidFrom = d.ValidFrom, ValidTo = d.ValidTo };
+        _divNew = false; _dlgReason = null; _dlg = "div";
+    }
+
+    private async Task SaveDivisionAsync()
+    {
+        if (await RunAsync(() => Svc.SaveDivisionAsync(_div!, _divNew, _dlgReason), "Division saved.")) _dlg = null;
+    }
+
+    private void NewTeam()
+    {
+        _team = new LocationTeam { LocationCode = Code!, ValidFrom = DateOnly.FromDateTime(DateTime.UtcNow) };
+        _teamNew = true; _dlgReason = null; _dlg = "team";
+    }
+
+    private void EditTeam(LocationTeam t)
+    {
+        _team = new LocationTeam { LocationCode = t.LocationCode, TeamCode = t.TeamCode, LegacySnumber = t.LegacySnumber, IsPrimary = t.IsPrimary, ValidFrom = t.ValidFrom, ValidTo = t.ValidTo };
+        _teamNew = false; _dlgReason = null; _dlg = "team";
+    }
+
+    private async Task SaveTeamAsync()
+    {
+        if (await RunAsync(() => Svc.SaveTeamAsync(_team!, _teamNew, _dlgReason), "Team saved.")) _dlg = null;
+    }
+
+    private Task AddAliasAsync() => RunAsync(() => Svc.AddAliasAsync(_alias), "Alias added.");
+
+    private Task RemoveAliasAsync(LocationAlias a) => RunAsync(() => Svc.RemoveAliasAsync(a.AliasId), "Alias removed.");
+
+    private static readonly System.Reflection.PropertyInfo[] DiffProps = typeof(Location).GetProperties()
+        .Where(p => p.Name is not (nameof(Location.LoadedUtc) or nameof(Location.ModifiedBy) or nameof(Location.ChangeReason) or nameof(Location.LocationSk))).ToArray();
+
+    private static string DiffText(Location before, Location after)
+    {
+        var parts = DiffProps.Select(p => (p.Name, A: Audit.Fmt(p.GetValue(before)), B: Audit.Fmt(p.GetValue(after))))
+                             .Where(x => x.A != x.B).Select(x => $"{x.Name}: {x.A ?? "∅"} → {x.B ?? "∅"}").ToList();
+        return parts.Count == 0 ? "no attribute change" : string.Join(" · ", parts);
+    }
+
+    // ---------------------------------------------------------------- crosswalk editing
+    private sealed class MapEdit
+    {
+        public string? Source { get; set; }
+        /// <summary>Index into _values of the chosen value.</summary>
+        public int? Pick { get; set; }
+        public int? ReplaceMapSk { get; set; }
+        public string Bl { get; set; } = "ALL";
+        public bool Primary { get; set; }
+        public string Status { get; set; } = "APPROVED";
+        public string? Reason { get; set; }
+        public string? Filter { get; set; }
+    }
+    private MapEdit? _map;
+    private LocationSource? _unmap;
+    private List<CrosswalkService.SourceValue> _values = new();
+    private string? _liveFrom;
+    private CrosswalkService.SourceValue? Chosen => _map?.Pick is int i && i >= 0 && i < _values.Count ? _values[i] : null;
+    private Dictionary<string, string?> _srcGroups = new();
+
+    private async Task OpenMap(LocationSource? row)
+    {
+        _map = row == null
+            ? new MapEdit { Primary = false }
+            : new MapEdit { Source = row.SourceSystem, ReplaceMapSk = row.MapSk, Bl = row.BusinessLine, Primary = row.IsPrimary,
+                            Status = row.Status == "APPROVED" ? "APPROVED" : "TO_REVIEW" };
+        await LoadValuesAsync();
+        if (row != null) _map.Pick = _values.FindIndex(v => v.MapSk == row.MapSk) is var i && i >= 0 ? i : null;
+    }
+
+    private async Task PickSourceAsync(string? src)
+    {
+        _map!.Source = string.IsNullOrEmpty(src) ? null : src;
+        _map.Pick = null;
+        _map.Filter = null;
+        await LoadValuesAsync();
+        // first mapping of this source for the location becomes primary
+        _map.Primary = _map.Source != null && !_xref.Any(x => x.SourceSystem == _map.Source && x.IsPrimary);
+    }
+
+    private async Task LoadValuesAsync()
+    {
+        _values = new();
+        _liveFrom = null;
+        if (_map?.Source == null) return;
+        try { (_values, _liveFrom) = await Xref.SourceValuesAsync(_map.Source); }
+        catch (Exception ex) { Toast.Error("Could not read the source values: " + ex.GetBaseException().Message); }
+    }
+
+    private IEnumerable<(string Label, List<CrosswalkService.SourceValue> List)> ValueGroups()
+    {
+        var f = _map?.Filter?.Trim();
+        var vals = _values.Where(v => string.IsNullOrEmpty(f) || v.Value.Contains(f, StringComparison.OrdinalIgnoreCase)
+                                      || (v.Key ?? "").Contains(f, StringComparison.OrdinalIgnoreCase) || v.SourceId?.ToString() == f
+                                      || (v.LocationCode != null && (v.LocationCode.Contains(f, StringComparison.OrdinalIgnoreCase)
+                                          || (_names.GetValueOrDefault(v.LocationCode) ?? "").Contains(f, StringComparison.OrdinalIgnoreCase)))).ToList();
+        yield return ("On this location", vals.Where(v => v.LocationCode == Code).ToList());
+        yield return ("In the source, not in the crosswalk yet (a new row is added)", vals.Where(v => v.MapSk == null).ToList());
+        yield return ("In the crosswalk, not mapped to a location", vals.Where(v => v.MapSk != null && v.LocationCode == null && v.InSource).ToList());
+        yield return ("Mapped to another location (will move here)", vals.Where(v => v.LocationCode != null && v.LocationCode != Code && v.InSource).ToList());
+        if (_liveFrom != null)
+        {
+            yield return ("Crosswalk only - no longer in the source table", vals.Where(v => !v.InSource && v.LocationCode != Code).ToList());
+        }
+        else
+        {
+            yield return ("Not mapped to a location", vals.Where(v => v.LocationCode == null && !v.InSource).ToList());
+            yield return ("Mapped to another location (will move here)", vals.Where(v => v.LocationCode != null && v.LocationCode != Code && !v.InSource).ToList());
+        }
+    }
+
+    private string OptText(CrosswalkService.SourceValue v)
+    {
+        var id = v.SourceId?.ToString() ?? (v.Key != null && v.Key != v.Value ? v.Key : null);
+        var t = v.Value + (id != null ? $"  ·  {id}" : "") + (v.BusinessLine != "ALL" ? $"  ·  {v.BusinessLine}" : "") + (v.Status != null ? $"  ·  {v.Status}" : "  ·  new");
+        if (v.LocationCode != null && v.LocationCode != Code) t += $"  →  {v.LocationCode} {_names.GetValueOrDefault(v.LocationCode)}";
+        return t;
+    }
+
+    private string ChosenHint()
+    {
+        if (_map?.Source == null) return "Pick the source system first.";
+        var v = Chosen;
+        if (v == null) return _liveFrom != null
+            ? $"{_values.Count(x => x.InSource):N0} values in {_liveFrom}; {_values.Count(x => !x.InSource):N0} more only in the crosswalk."
+            : $"{_values.Count:N0} values known for {_map.Source} (from its crosswalk rows).";
+        if (v.MapSk == null) return "Not in the crosswalk yet - saving adds a crosswalk row for it." + (v.Detail != null ? " (" + v.Detail + ")" : "");
+        if (v.LocationCode != null && v.LocationCode != Code) return $"Now on {v.LocationCode} {_names.GetValueOrDefault(v.LocationCode)} - saving moves it to this location.";
+        return v.LocationCode == Code ? "Already on this location." : "Not mapped to any location yet.";
+    }
+
+    private async Task SaveMapAsync()
+    {
+        var m = _map!;
+        var pick = Chosen!;
+        if (await RunAsync(() => Xref.MapToLocationAsync(Code!, m.Source!, pick, m.ReplaceMapSk, m.Bl, m.Primary, m.Status, m.Reason), "Mapping saved."))
+            _map = null;
+    }
+
+    private async Task UnmapAsync()
+    {
+        if (await RunAsync(() => Xref.UnmapAsync(_unmap!.MapSk, _dlgReason), "Value removed from the location.")) _unmap = null;
+    }
+}

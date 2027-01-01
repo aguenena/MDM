@@ -1,0 +1,244 @@
+@page "/locations/report"
+@inherits MdPage
+@inject LocationReport Report
+@inject IJSRuntime JS
+
+<PageTitle>MD · Location mapping report</PageTitle>
+<HeadContent><link rel="stylesheet" href="css/grid.css" /></HeadContent>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb"><a href="locations">Locations</a> / Mapping report</div>
+            <h1>Location mapping report</h1>
+            <p>Every location with its geography, divisions, teams, aliases and the value each source system uses for it.</p>
+        </div>
+        <div class="btns">
+            <a class="btn primary" href="@($"export/location-report.xlsx?set={V.Set}&status={V.Status}")" target="_blank"><Icon Name="download" Plain="true" /> Excel (Report, Long, Coverage)</a>
+        </div>
+    </div>
+
+    <div class="cards">
+        @foreach (var (key, label) in Sets)
+        {
+            <button type="button" class="typecard regcard @(V.Set == key ? "on total" : null)" @onclick="@(() => SetAsync(key))">
+                <div class="top-row"><span class="label">@label</span></div>
+                <div class="big">@_res.Rows.Count(r => LocationReport.InSet(r.L, key)).ToString("N0")</div>
+            </button>
+        }
+    </div>
+
+    <div class="panel">
+        <div class="ph">
+            <div class="filters">
+                <div class="field"><label class="label">Search</label>
+                    <input value="@V.Q" placeholder="code, name, any source value" @oninput="@(async e => { V.Q = e.Value?.ToString(); await SaveAsync(); })" style="min-width:240px" /></div>
+                <div class="field"><label class="label">Source values</label>
+                    <select value="@V.Status" @onchange="@(async e => { V.Status = e.Value?.ToString() ?? "mapped"; await SaveAsync(); await ReloadAsync(); })">
+                        <option value="mapped">Approved + to review / unmapped</option>
+                        <option value="approved">Approved only</option>
+                        <option value="all">Every status (incl. rejected)</option>
+                    </select></div>
+                <div class="field"><label class="label">Gaps</label>
+                    <select value="@(V.Missing ?? "")" @onchange="@(async e => { V.Missing = string.IsNullOrEmpty(e.Value?.ToString()) ? null : e.Value!.ToString(); await SaveAsync(); })">
+                        <option value="">All locations</option>
+                        @foreach (var s in _res.Sources) { <option value="@s.Code">No @s.Code value</option> }
+                    </select></div>
+            </div>
+            <details class="qg-cols">
+                <summary class="btn sm">Columns @(V.Hidden.Count > 0 ? $"({V.Hidden.Count} hidden)" : "")</summary>
+                <div class="qg-pop">
+                    <b class="crumb">Location</b>
+                    @foreach (var (k, t) in Fixed)
+                    {
+                        <label><input type="checkbox" checked="@Show(k)" @onchange="@(e => ToggleAsync(k, (bool)e.Value!))" /> @t</label>
+                    }
+                    <b class="crumb">Sources</b>
+                    @foreach (var s in _res.Sources)
+                    {
+                        <label><input type="checkbox" checked="@Show("s:" + s.Code)" @onchange="@(e => ToggleAsync("s:" + s.Code, (bool)e.Value!))" /> @s.Code <span class="crumb">@s.Group</span></label>
+                    }
+                    <button class="btn sm" type="button" @onclick="@(async () => { V.Hidden.Clear(); await SaveAsync(); })">Show all</button>
+                </div>
+            </details>
+        </div>
+
+        @if (Loading)
+        {
+            <div class="loading">Loading…</div>
+        }
+        else
+        {
+            var rows = Visible().ToList();
+            var srcs = _res.Sources.Where(s => Show("s:" + s.Code)).ToList();
+            <div class="tbl qg-wrap" style="max-height:calc(100vh - 330px)">
+                <table class="qg">
+                    <thead>
+                        <tr>
+                            <th>Location</th>
+                            @if (Show("cls")) { <th>Class</th> }
+                            @if (Show("geo")) { <th>Country / geography</th> }
+                            @if (Show("hier")) { <th>Parent / roll-up</th> }
+                            @if (Show("ids")) { <th>AIMS · NetSuite · X3</th> }
+                            @if (Show("bu")) { <th>Budget unit</th> }
+                            @if (Show("div")) { <th>Divisions</th> }
+                            @if (Show("team")) { <th>Teams</th> }
+                            @if (Show("alias")) { <th>Aliases</th> }
+                            @foreach (var s in srcs)
+                            {
+                                <th title="@(s.Name + (s.ViaBudgetUnit ? " - linked through the location's budget unit" : ""))">
+                                    @s.Code
+                                    <div class="crumb" style="text-transform:none;font-weight:400">@Coverage(s.Code, rows)</div>
+                                </th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in rows.Skip(_page * PageSize).Take(PageSize))
+                        {
+                            <tr class="vtop">
+                                <td style="min-width:200px">
+                                    <a class="mono" href="locations/@r.L.LocationCode">@r.L.LocationCode</a> <span class="mono crumb">@r.L.LegacyLocationCode</span>
+                                    <div><b>@r.L.LocationName</b></div>
+                                    @if (r.L.LifecycleStatus != "Active") { <Chip Value="@r.L.LifecycleStatus" /> }
+                                </td>
+                                @if (Show("cls")) { <td class="mono">@r.L.LocationClass</td> }
+                                @if (Show("geo"))
+                                {
+                                    <td>@(r.CountryName ?? r.L.CountryIso3) @if (r.L.RegionCode != null) { <span class="crumb">· @r.L.RegionCode</span> }
+                                        <div class="crumb">@r.GeoPath</div></td>
+                                }
+                                @if (Show("hier"))
+                                {
+                                    <td>
+                                        @if (r.ParentName != null) { <div>↑ @r.ParentName</div> }
+                                        @if (r.RollupName != null) { <div class="crumb">roll-up: @r.RollupName</div> }
+                                        @if (r.SuccessorName != null) { <div class="crumb">→ successor: @r.SuccessorName</div> }
+                                    </td>
+                                }
+                                @if (Show("ids")) { <td class="mono crumb">@(r.L.AimsOfficeId?.ToString() ?? "–") · @(r.L.NetsuiteCode?.ToString() ?? "–") · @(r.L.X3OfficeNumber?.ToString() ?? "–")</td> }
+                                @if (Show("bu")) { <td>@r.L.BudgetUnit</td> }
+                                @if (Show("div")) { <td class="mono">@r.Divisions</td> }
+                                @if (Show("team")) { <td class="mono">@r.Teams</td> }
+                                @if (Show("alias")) { <td class="wraptext crumb">@r.Aliases</td> }
+                                @foreach (var s in srcs)
+                                {
+                                    <td class="wraptext" style="min-width:160px">
+                                        @if (r.Sources.TryGetValue(s.Code, out var list))
+                                        {
+                                            @foreach (var c in list)
+                                            {
+                                                <div title="@Tip(c)">
+                                                    @if (c.Approved) { <span>@c.Value</span> } else { <span class="chip @Codes.Chip(c.Status)" style="white-space:normal">@c.Value</span> }
+                                                    @if (c.BusinessLine is not (null or "ALL")) { <span class="mono crumb"> @c.BusinessLine</span> }
+                                                </div>
+                                            }
+                                        }
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            @if (rows.Count == 0) { <div class="empty">No locations match.</div> }
+            <div class="qg-pager">
+                <span>@(rows.Count == 0 ? 0 : _page * PageSize + 1)–@Math.Min((_page + 1) * PageSize, rows.Count) of @rows.Count.ToString("N0") locations</span>
+                <span class="pager">
+                    <button class="btn sm" type="button" disabled="@(_page == 0)" @onclick="@(() => _page = 0)">«</button>
+                    <button class="btn sm" type="button" disabled="@(_page == 0)" @onclick="@(() => _page--)">‹</button>
+                    <span class="qg-page">Page @(_page + 1) of @Math.Max(1, (rows.Count + PageSize - 1) / PageSize)</span>
+                    <button class="btn sm" type="button" disabled="@((_page + 1) * PageSize >= rows.Count)" @onclick="@(() => _page++)">›</button>
+                    <button class="btn sm" type="button" disabled="@((_page + 1) * PageSize >= rows.Count)" @onclick="@(() => _page = Math.Max(0, (rows.Count - 1) / PageSize))">»</button>
+                </span>
+            </div>
+            <div class="strip">
+                <span>Plain value = approved · coloured = to review / unmapped / rejected · hover a value for status, primary and approver</span>
+                <span>Divisions: * = default · Teams: * = primary · FIN_BUDGET / FIN_REVIEW are linked through the budget unit</span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private const int PageSize = 50;
+    private static readonly (string Key, string Label)[] Sets =
+        { ("ops", "Operating sites"), ("other", "Overhead & other"), ("closed", "Closed"), ("all", "All locations") };
+    private static readonly (string Key, string Title)[] Fixed =
+    {
+        ("cls", "Class"), ("geo", "Country / geography"), ("hier", "Parent / roll-up"), ("ids", "AIMS · NetSuite · X3"),
+        ("bu", "Budget unit"), ("div", "Divisions"), ("team", "Teams"), ("alias", "Aliases")
+    };
+
+    private sealed class ViewState
+    {
+        public string Set { get; set; } = "ops";
+        public string Status { get; set; } = "mapped";
+        public string? Q { get; set; }
+        public string? Missing { get; set; }
+        public List<string> Hidden { get; set; } = new() { "ids", "alias" };
+    }
+    private const string StoreKey = "md.locreport.view.v1";
+    private ViewState V = new();
+    private LocationReport.Result _res = new();
+    private int _page;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("localStorage.getItem", StoreKey);
+            if (!string.IsNullOrEmpty(json)) V = JsonSerializer.Deserialize<ViewState>(json) ?? new();
+        }
+        catch { V = new(); }
+        if (!Sets.Any(s => s.Key == V.Set)) V.Set = "ops";
+        if (V.Status is not ("approved" or "mapped" or "all")) V.Status = "mapped";
+        await base.OnInitializedAsync();
+    }
+
+    protected override async Task LoadAsync()
+    {
+        _res = await Report.BuildAsync(V.Status);
+        if (V.Missing != null && !_res.Sources.Any(s => s.Code == V.Missing)) V.Missing = null;
+        _page = 0;
+    }
+
+    private IEnumerable<LocationReport.Row> Visible()
+    {
+        var q = V.Q?.Trim();
+        return _res.Rows.Where(r => LocationReport.InSet(r.L, V.Set)
+            && (V.Missing == null || !r.Sources.ContainsKey(V.Missing))
+            && (string.IsNullOrEmpty(q)
+                || r.L.LocationCode.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (r.L.LegacyLocationCode ?? "").Equals(q, StringComparison.OrdinalIgnoreCase)
+                || r.L.LocationName.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || r.Aliases.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || r.Sources.Values.Any(l => l.Any(c => c.Value.Contains(q, StringComparison.OrdinalIgnoreCase)))));
+    }
+
+    private static string Coverage(string src, List<LocationReport.Row> rows)
+    {
+        var with = rows.Count(r => r.Sources.ContainsKey(src));
+        return $"{with:N0} / {rows.Count:N0}";
+    }
+
+    private static string Tip(LocationReport.Cell c) => c.Status + (c.IsPrimary ? " · primary" : "")
+        + (c.ApprovedBy != null ? " · approved by " + c.ApprovedBy : c.Approved ? " · approved by the generator" : "")
+        + (c.ViaBudgetUnit ? " · via budget unit" : "");
+
+    private bool Show(string key) => !V.Hidden.Contains(key);
+
+    private async Task SetAsync(string key) { V.Set = key; _page = 0; await SaveAsync(); }
+
+    private async Task ToggleAsync(string key, bool show)
+    {
+        if (show) V.Hidden.Remove(key); else if (!V.Hidden.Contains(key)) V.Hidden.Add(key);
+        await SaveAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        _page = 0;
+        try { await JS.InvokeVoidAsync("localStorage.setItem", StoreKey, JsonSerializer.Serialize(V)); } catch { }
+    }
+}

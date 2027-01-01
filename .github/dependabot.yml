@@ -1,0 +1,22 @@
+# Dependabot (standard #22, 31 Dec 2026): weekly PRs for NuGet (versions live in Directory.Packages.props) and the
+# base images in the Dockerfile. Review and merge on the app's next release; never auto-merge.
+version: 2
+updates:
+  - package-ecosystem: "nuget"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      azure:
+        patterns: ["Azure.*"]
+      microsoft:
+        patterns: ["Microsoft.*", "System.*"]
+      tests:
+        patterns: ["xunit*", "coverlet*", "Microsoft.NET.Test.Sdk"]
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"

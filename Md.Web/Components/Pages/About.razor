@@ -1,0 +1,43 @@
+@page "/about"
+@inherits MdPage
+@using Microsoft.Extensions.Configuration
+@using Microsoft.Extensions.Hosting
+@inject IConfiguration Config
+@inject IHostEnvironment Env
+
+@* About MD (31 Dec 2026, Common App Features): version, build, sign-in, data, support. System admins only. *@
+<PageTitle>MD · About</PageTitle>
+
+@if (!Me.IsSystemAdmin)
+{
+    <section class="wrap"><div class="note bad"><b>Not allowed</b> Only a System Administrator opens this page.</div></section>
+    return;
+}
+
+<section class="wrap">
+    <div class="head"><div><div class="crumb">Admin / About</div><h1>About MD</h1><p>Master Data: the location master (LOC- codes, AIMS offices, legacy codes) and its data-quality rules.</p></div></div>
+    <div class="panel"><div class="pb">
+        <dl class="about-dl">
+            <dt>Version</dt><dd class="mono">@CurrentUser.AppVersion</dd>
+            <dt>Built</dt><dd class="mono">@(BuildTime?.ToString("yyyy-MM-dd HH:mm") ?? "-")</dd>
+            <dt>Sign-in</dt><dd>@(string.IsNullOrWhiteSpace(Config["AzureAd:ClientId"]) ? "Dev sign-in (Development only)" : "Microsoft Entra ID")</dd>
+            <dt>Data</dt><dd>Azure SQL AmspecMDM, schema <span class="mono">md</span></dd>
+            <dt>Platform</dt><dd>ASP.NET Core Blazor Server (.NET 10), environment @Env.EnvironmentName</dd>
+            <dt>Support</dt><dd><a href="mailto:amr.guenena@amspecgroup.com?subject=MD%20@CurrentUser.AppVersion">amr.guenena@amspecgroup.com</a></dd>
+        </dl>
+    </div></div>
+    <div class="panel"><div class="ph"><h2>Changes and standards</h2></div><div class="pb">
+        <p>Every change made through the app: <a href="admin/change-log">Admin › Change log</a>.</p>
+        <p>This app follows the AmSpec web app standards of 31 Dec 2026 (Phase 1): Entra sign-in whenever a client id is configured,
+               secure sliding session, <span class="mono">/healthz</span> liveness probe, security headers, light theme by default, en-US culture,
+               central package versions. The checklist is printed by every release script.</p>
+    </div></div>
+    <style>.about-dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0}.about-dl dt{color:var(--muted)}.about-dl dd{margin:0}</style>
+</section>
+
+@code {
+    private static DateTime? BuildTime
+    {
+        get { var p = typeof(CurrentUser).Assembly.Location; return string.IsNullOrEmpty(p) ? null : File.GetLastWriteTime(p); }
+    }
+}

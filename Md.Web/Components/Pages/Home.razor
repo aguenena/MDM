@@ -1,0 +1,127 @@
+@page "/"
+@inherits MdPage
+
+<PageTitle>MD · Home</PageTitle>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <h1>Master data</h1>
+            <p>Golden records, source crosswalks and reference data in AmspecMDM (schema md). Locations is the first domain.</p>
+        </div>
+        <div class="btns">
+            <a class="btn" href="locations"><Icon Name="pin" Plain="true" /> Locations</a>
+            <a class="btn primary" href="locations/crosswalk"><Icon Name="link" Plain="true" /> Review crosswalk</a>
+        </div>
+    </div>
+
+    @if (Loading)
+    {
+        <div class="loading">Loading…</div>
+    }
+    else
+    {
+        <div class="cards">
+            <a class="typecard regcard total" href="locations">
+                <div class="top-row"><span class="label">Operating sites</span><Icon Name="pin" /></div>
+                <div class="big">@_operating.ToString("N0")</div>
+                <div class="sub">MAIN, SATELLITE, NON_AIMS_OPERATING · not closed</div>
+            </a>
+            <a class="typecard regcard" href="locations?all=1">
+                <div class="top-row"><span class="label">All rows</span></div>
+                <div class="big">@_total.ToString("N0")</div>
+                <dl>@foreach (var s in _life) { <dt>@s.Key</dt><dd>@s.Value</dd> }</dl>
+            </a>
+            <a class="typecard regcard" href="locations/crosswalk">
+                <div class="top-row"><span class="label">To review</span><Chip Value="TO_REVIEW" Text="queue" /></div>
+                <div class="big">@(_xref.GetValueOrDefault("TO_REVIEW") + _xref.GetValueOrDefault("UNMAPPED"))</div>
+                <div class="sub">@_xref.GetValueOrDefault("TO_REVIEW") to review · @_xref.GetValueOrDefault("UNMAPPED") unmapped</div>
+            </a>
+            <a class="typecard regcard" href="locations/crosswalk?view=unconfirmed">
+                <div class="top-row"><span class="label">Approved, no approver</span></div>
+                <div class="big">@_unconfirmed.ToString("N0")</div>
+                <div class="sub">Set by the generator - a person still has to confirm them</div>
+            </a>
+            <a class="typecard regcard" href="locations/crosswalk?conf=UNKNOWN">
+                <div class="top-row"><span class="label">Confidence unknown</span></div>
+                <div class="big">@_unknownConf.ToString("N0")</div>
+                <div class="sub">Grade never set (not a guess)</div>
+            </a>
+        </div>
+
+        <div class="grid2">
+            <div class="panel">
+                <div class="ph"><h2>Locations by class</h2><span class="crumb">open / closed</span></div>
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>Class</th><th>Meaning</th><th class="r">Open</th><th class="r">Closed</th></tr></thead>
+                        <tbody>
+                            @foreach (var c in _classes)
+                            {
+                                <tr class="click" @onclick="@(() => Nav.NavigateTo($"locations?cls={c.Class}"))">
+                                    <td class="mono">@c.Class</td><td class="crumb">@Codes.LocationClass.Hint(c.Class)</td>
+                                    <td class="r num">@c.Open</td><td class="r num">@c.Closed</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="panel">
+                <div class="ph"><h2>Crosswalk backlog by source</h2><span class="crumb">TO_REVIEW + UNMAPPED</span></div>
+                <div class="tbl">
+                    <table>
+                        <thead><tr><th>Source</th><th>Group</th><th class="r">Rows</th><th class="r">Approved</th><th class="r">Backlog</th></tr></thead>
+                        <tbody>
+                            @foreach (var s in _sources.Where(s => s.Rows > 0))
+                            {
+                                <tr class="click" @onclick="@(() => Nav.NavigateTo($"locations/crosswalk?src={s.Code}"))">
+                                    <td><b class="mono">@s.Code</b> <span class="crumb">@s.Name</span></td>
+                                    <td>@(s.Group ?? "—")</td>
+                                    <td class="r num">@s.Rows.ToString("N0")</td>
+                                    <td class="r num">@s.Approved.ToString("N0")</td>
+                                    <td class="r num">@if (s.Backlog > 0) { <span class="chip warn">@s.Backlog.ToString("N0")</span> } else { <span>0</span> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private int _operating, _total, _unconfirmed, _unknownConf;
+    private Dictionary<string, int> _life = new(), _xref = new();
+    private List<(string Class, int Open, int Closed)> _classes = new();
+    private sealed record Src(string Code, string Name, string? Group, int Rows, int Approved, int Backlog);
+    private List<Src> _sources = new();
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var locs = await db.Locations.AsNoTracking().GroupBy(l => new { l.LocationClass, l.LifecycleStatus })
+            .Select(g => new { g.Key.LocationClass, g.Key.LifecycleStatus, N = g.Count() }).ToListAsync();
+        _total = locs.Sum(x => x.N);
+        _operating = locs.Where(x => Codes.LocationClass.Operating.Contains(x.LocationClass) && x.LifecycleStatus != "Closed").Sum(x => x.N);
+        _life = Codes.Lifecycle.Select(s => (s, locs.Where(x => x.LifecycleStatus == s).Sum(x => x.N))).Where(x => x.Item2 > 0).ToDictionary(x => x.s, x => x.Item2);
+        _classes = Codes.LocationClass.All.Select(c => (c, locs.Where(x => x.LocationClass == c && x.LifecycleStatus != "Closed").Sum(x => x.N),
+                                                            locs.Where(x => x.LocationClass == c && x.LifecycleStatus == "Closed").Sum(x => x.N)))
+                                          .Where(x => x.Item2 + x.Item3 > 0).ToList();
+
+        _xref = await db.Sources.GroupBy(s => s.Status).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+        _unconfirmed = await db.Sources.CountAsync(s => s.Status == "APPROVED" && s.ApprovedBy == null);
+        _unknownConf = await db.Sources.CountAsync(s => s.Confidence == "UNKNOWN");
+        var per = await db.Sources.GroupBy(s => s.SourceSystem).Select(g => new
+        {
+            g.Key,
+            Rows = g.Count(),
+            Approved = g.Count(x => x.Status == "APPROVED"),
+            Backlog = g.Count(x => x.Status == "TO_REVIEW" || x.Status == "UNMAPPED")
+        }).ToListAsync();
+        _sources = (await db.SourceSystems.AsNoTracking().ToListAsync())
+            .Select(s => { var p = per.FirstOrDefault(x => x.Key == s.SourceCode); return new Src(s.SourceCode, s.SourceName, s.SourceGroup, p?.Rows ?? 0, p?.Approved ?? 0, p?.Backlog ?? 0); })
+            .OrderByDescending(s => s.Backlog).ThenBy(s => s.Code).ToList();
+    }
+}

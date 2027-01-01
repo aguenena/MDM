@@ -1,0 +1,148 @@
+@page "/reference/{Table}"
+@inherits MdPage
+@inject ReferenceService Ref
+
+<PageTitle>MD · @Title</PageTitle>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb">Reference / @Title</div>
+            <h1>@Title</h1>
+            <p>@Intro</p>
+        </div>
+        @if (!Me.CanEditReference) { <span class="chip neutral">Read only - the master-data owner edits reference data</span> }
+    </div>
+
+    @if (Loading && !_loaded)
+    {
+        <div class="loading">Loading…</div>
+    }
+    else
+    {
+        @switch (Table)
+        {
+            case "countries":
+                <RefTable T="Country" Title="Countries" Rows="_countries" CanEdit="Me.CanEditReference"
+                          Cols="@(new() { new("Iso3", "ISO 3", IsKey: true, Required: true, Max: 3), new("Iso2", "ISO 2", Max: 2), new("CountryName", "Name", Required: true, Max: 160) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.Iso3, "inf_country", true))" OnDelete="@(r => Delete<Country>(r.Iso3, "inf_country"))" />
+                break;
+            case "regions":
+                <RefTable T="Region" Title="Regions" Rows="_regions" CanEdit="Me.CanEditReference"
+                          Cols="@(new() { new("RegionCode", "Code", IsKey: true, Required: true, Max: 20), new("RegionName", "Name", Required: true, Max: 160),
+                                          new("CountryIso3", "Country", Required: true, Options: CountryOptions) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.RegionCode, "inf_region", true))" OnDelete="@(r => Delete<Region>(r.RegionCode, "inf_region"))" />
+                <RefTable T="Area" Title="Areas" Rows="_areas" CanEdit="Me.CanEditReference"
+                          Note="Empty by design: a location without an area is expected, not an error."
+                          EmptyText="No areas yet (empty on purpose)."
+                          Cols="@(new() { new("AreaCode", "Code", IsKey: true, Required: true, Max: 20), new("AreaName", "Name", Required: true, Max: 160),
+                                          new("RegionCode", "Region", Required: true, Options: _regions.Select(r => (r.RegionCode, r.RegionCode + " · " + r.RegionName)).ToArray()),
+                                          new("IsProvisional", "Provisional", RefKind.Bool) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.AreaCode, "inf_area", true))" OnDelete="@(r => Delete<Area>(r.AreaCode, "inf_area"))" />
+                break;
+            case "legal-entities":
+                <RefTable T="LegalEntity" Title="Legal entities" Rows="_entities" CanEdit="Me.CanEditReference"
+                          Cols="@(new() { new("LegalEntityCode", "Code", IsKey: true, Required: true, Max: 30), new("LegalEntityName", "Name", Required: true, Max: 400, Wide: true),
+                                          new("CountryIso3", "Country", Options: CountryOptions), new("LedgerCurrency", "Ledger currency", Max: 3),
+                                          new("IsEliminationEntity", "Elimination entity", RefKind.Bool) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.LegalEntityCode, "inf_legal_entity", false))" OnDelete="@(r => Delete<LegalEntity>(r.LegalEntityCode, "inf_legal_entity"))" />
+                break;
+            case "teams":
+                <RefTable T="Team" Title="Teams" Rows="_teams" CanEdit="Me.CanEditReference"
+                          Cols="@(new() { new("TeamCode", "Code", IsKey: true, Required: true, Max: 20), new("TeamName", "Name", Required: true, Max: 160),
+                                          new("DivisionCode", "Division", Max: 10), new("ServiceLine", "Service line", Max: 120), new("IsProvisional", "Provisional", RefKind.Bool) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.TeamCode, "inf_team", true))" OnDelete="@(r => Delete<Team>(r.TeamCode, "inf_team"))" />
+                break;
+            case "source-systems":
+                <RefTable T="SourceSystem" Title="Source systems" Rows="_sources" CanEdit="Me.CanEditReference"
+                          Note="Source group decides which data steward approves the crosswalk rows of the source."
+                          Cols="@(new() { new("SourceCode", "Code", IsKey: true, Required: true, Max: 30), new("SourceName", "Name", Required: true, Max: 160),
+                                          new("SourceGroup", "Group", Max: 20, Hint: "Finance, HR, HSSE, ERP …"), new("OwnerFunction", "Owner function", Max: 120),
+                                          new("SourceObject", "Source object", Max: 400, Wide: true), new("Note", "Note", Max: 600, Wide: true), new("IsActive", "Active", RefKind.Bool) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.SourceCode, "inf_source_system", true))" />
+                break;
+            case "survivorship":
+                <RefTable T="Survivorship" Title="Survivorship" Rows="_surv" CanEdit="Me.CanEditReference"
+                          Note="Which source wins for each attribute (rank 1 first)."
+                          Cols="@(new() { new("Attribute", "Attribute", IsKey: true, Required: true, Max: 60), new("Rank1", "Rank 1", Options: SourceOptions),
+                                          new("Rank2", "Rank 2", Options: SourceOptions), new("Rank3", "Rank 3", Options: SourceOptions), new("Note", "Note", Max: 800, Wide: true) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.Attribute, "map_survivorship", false))" />
+                break;
+            case "dq-rules":
+                <RefTable T="DqRule" Title="DQ rules" Rows="_dq" CanEdit="Me.CanEditReference"
+                          Note="The rule text is the specification; running the rules and md.dq_result come with the DQ dashboard."
+                          Cols="@(new() { new("RuleId", "#", RefKind.Int, IsKey: true, Required: true), new("RuleText", "Rule", Required: true, Max: 800, Wide: true),
+                                          new("RuleAction", "Action", Max: 400), new("Entity", "Entity", Required: true, Max: 40), new("IsActive", "Active", RefKind.Bool) })"
+                          OnSave="@((r, n) => Save(r, n, x => x.RuleId, "dq_rule", false))" />
+                break;
+            default:
+                <div class="empty">Unknown list.</div>
+                break;
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string Table { get; set; } = "";
+    protected override string? RouteKey => Table;
+    private bool _loaded;
+
+    private string Title => Table switch
+    {
+        "countries" => "Countries", "regions" => "Regions & areas", "legal-entities" => "Legal entities", "teams" => "Teams",
+        "source-systems" => "Source systems", "survivorship" => "Survivorship", "dq-rules" => "DQ rules", _ => "Reference"
+    };
+    private string Intro => Table switch
+    {
+        "countries" => "md.inf_country · the country list every location, region and legal entity points at.",
+        "regions" => "md.inf_region and md.inf_area · operations regions inside a country.",
+        "legal-entities" => "md.inf_legal_entity · NetSuite subsidiaries; a separate domain later.",
+        "teams" => "md.inf_team · service teams mapped to locations on the location page.",
+        "source-systems" => "md.inf_source_system · the feeds and systems in the crosswalk.",
+        "survivorship" => "md.map_survivorship · source precedence per attribute.",
+        "dq-rules" => "md.dq_rule · data-quality rules for the location master.",
+        _ => ""
+    };
+
+    private List<Country> _countries = new();
+    private List<Region> _regions = new();
+    private List<Area> _areas = new();
+    private List<LegalEntity> _entities = new();
+    private List<Team> _teams = new();
+    private List<SourceSystem> _sources = new();
+    private List<Survivorship> _surv = new();
+    private List<DqRule> _dq = new();
+    private (string, string)[] CountryOptions => _countries.Select(c => (c.Iso3, c.Iso3 + " · " + c.CountryName)).ToArray();
+    private (string, string)[] SourceOptions => _sources.Select(s => (s.SourceCode, s.SourceCode)).ToArray();
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _countries = await db.Countries.AsNoTracking().OrderBy(c => c.CountryName).ToListAsync();
+        _sources = await db.SourceSystems.AsNoTracking().OrderBy(s => s.SourceCode).ToListAsync();
+        switch (Table)
+        {
+            case "regions":
+                _regions = await db.Regions.AsNoTracking().OrderBy(r => r.RegionCode).ToListAsync();
+                _areas = await db.Areas.AsNoTracking().OrderBy(a => a.AreaCode).ToListAsync();
+                break;
+            case "legal-entities": _entities = await db.LegalEntities.AsNoTracking().OrderBy(e => e.LegalEntityCode).ToListAsync(); break;
+            case "teams": _teams = await db.Teams.AsNoTracking().OrderBy(t => t.TeamCode).ToListAsync(); break;
+            case "survivorship": _surv = await db.Survivorship.AsNoTracking().OrderBy(s => s.Attribute).ToListAsync(); break;
+            case "dq-rules": _dq = await db.DqRules.AsNoTracking().OrderBy(d => d.RuleId).ToListAsync(); break;
+        }
+        _loaded = true;
+    }
+
+    private async Task<bool> Save<TRow>(TRow row, bool isNew, Func<TRow, object> key, string table, bool upperKey) where TRow : class, new()
+    {
+        if (upperKey && isNew && key(row) is string ks && ks.Length > 0)
+        {
+            var kp = typeof(TRow).GetProperties().FirstOrDefault(p => p.PropertyType == typeof(string) && Equals(p.GetValue(row), ks));
+            kp?.SetValue(row, ks.Trim().ToUpperInvariant());
+        }
+        return await RunAsync(() => Ref.SaveAsync(row, isNew, key, table), "Saved.");
+    }
+
+    private Task Delete<TRow>(object key, string table) where TRow : class => RunAsync(() => Ref.DeleteAsync<TRow>(key, table), "Deleted.");
+}

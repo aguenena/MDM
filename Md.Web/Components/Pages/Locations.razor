@@ -1,0 +1,368 @@
+@page "/locations"
+@inherits MdPage
+@inject IJSRuntime JS
+
+<PageTitle>MD · Locations</PageTitle>
+<HeadContent><link rel="stylesheet" href="css/grid.css" /></HeadContent>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb">Locations</div>
+            <h1>Locations golden record</h1>
+            <p>md.inf_location · one row per location, keyed LOC-nnnnn. The legacy code is what downstream reports still join on.</p>
+        </div>
+        <div class="btns">
+            <a class="btn" href="export/locations.xlsx" target="_blank"><Icon Name="download" Plain="true" /> Excel</a>
+            @if (Me.CanEditLocations)
+            {
+                <a class="btn primary" href="locations/new"><Icon Name="plus" Plain="true" /> New location</a>
+            }
+        </div>
+    </div>
+
+    <div class="cards">
+        @foreach (var (key, label, hint) in Sets)
+        {
+            <button type="button" class="typecard regcard @(V.Set == key ? "on total" : null)" title="@hint" @onclick="@(() => SetAsync(key))">
+                <div class="top-row"><span class="label">@label</span></div>
+                <div class="big">@_all.Count(r => InSet(r, key)).ToString("N0")</div>
+                <div class="sub">@hint</div>
+            </button>
+        }
+    </div>
+
+    <div class="panel">
+        <div class="ph">
+            <div class="filters">
+                <div class="field"><label class="label">Search</label>
+                    <input value="@V.Q" placeholder="code, legacy code, name, AIMS id" @oninput="@(async e => { V.Q = e.Value?.ToString(); await ChangedAsync(); })" style="min-width:260px" /></div>
+                @if (HasFilter)
+                {
+                    <button class="btn sm ghost" type="button" @onclick="ClearAsync">Clear filters</button>
+                }
+            </div>
+            <details class="qg-cols">
+                <summary class="btn sm">Columns @(V.Hidden.Count > 0 ? $"({V.Hidden.Count} hidden)" : "")</summary>
+                <div class="qg-pop">
+                    @foreach (var (k, t) in Hideable)
+                    {
+                        <label><input type="checkbox" checked="@Show(k)" @onchange="@(e => ToggleAsync(k, (bool)e.Value!))" /> @t</label>
+                    }
+                    <button class="btn sm" type="button" @onclick="ShowAllAsync">Show all</button>
+                </div>
+            </details>
+        </div>
+
+        @if (Loading)
+        {
+            <div class="loading">Loading…</div>
+        }
+        else
+        {
+            <div class="tbl qg-wrap">
+                <QuickGrid @ref="_grid" TGridItem="Location" Items="_items" Pagination="_pg" Class="qg qg-rowlink" RowClass="@(_ => "click")">
+                    <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("code", "Code", TextFilter(() => V.FCode, v => V.FCode = v)))">
+                        <a class="rowlink mono" href="locations/@c.LocationCode">@c.LocationCode</a>
+                    </TemplateColumn>
+                    @if (Show("legacy"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("legacy", "Legacy", TextFilter(() => V.FLegacy, v => V.FLegacy = v)))"><span class="mono">@c.LegacyLocationCode</span></TemplateColumn>
+                    }
+                    <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("name", "Name", TextFilter(() => V.FName, v => V.FName = v)))"><b>@c.LocationName</b></TemplateColumn>
+                    @if (Show("class"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("class", "Class", ChoiceFilter(() => V.FClass, v => V.FClass = v, Codes.LocationClass.All.Select(x => (x, x)).ToArray())))"><span class="mono" title="@Codes.LocationClass.Hint(c.LocationClass)">@c.LocationClass</span></TemplateColumn>
+                    }
+                    @if (Show("life"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("life", "Lifecycle", ChoiceFilter(() => V.FLife, v => V.FLife = v, Codes.Lifecycle.Select(x => (x, x)).ToArray())))"><Chip Value="@c.LifecycleStatus" /></TemplateColumn>
+                    }
+                    @if (Show("country"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("country", "Country", TextFilter(() => V.FCountry, v => V.FCountry = v)))"><span title="@_countries.GetValueOrDefault(c.CountryIso3 ?? "")">@c.CountryIso3</span></TemplateColumn>
+                    }
+                    @if (Show("region"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("region", "Region", TextFilter(() => V.FRegion, v => V.FRegion = v)))">@c.RegionCode</TemplateColumn>
+                    }
+                    @if (Show("parent"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("parent", "Parent", TextFilter(() => V.FParent, v => V.FParent = v)))"><span class="mono" title="@NameOf(c.ParentLocationCode)">@c.ParentLocationCode</span></TemplateColumn>
+                    }
+                    @if (Show("rollup"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("rollup", "Roll-up main", null))"><span class="mono" title="@NameOf(c.RollupMainCode)">@(c.RollupMainCode == c.LocationCode ? "self" : c.RollupMainCode)</span></TemplateColumn>
+                    }
+                    @if (Show("aims"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" Class="r" HeaderTemplate="@(_ => Head("aims", "AIMS office", TextFilter(() => V.FAims, v => V.FAims = v)))"><span class="mono">@c.AimsOfficeId</span></TemplateColumn>
+                    }
+                    @if (Show("ns"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" Class="r" HeaderTemplate="@(_ => Head("ns", "NetSuite", null))"><span class="mono">@c.NetsuiteCode</span></TemplateColumn>
+                    }
+                    @if (Show("budget"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("budget", "Budget unit", TextFilter(() => V.FBudget, v => V.FBudget = v)))">@c.BudgetUnit</TemplateColumn>
+                    }
+                    @if (Show("div"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("div", "Default div.", TextFilter(() => V.FDiv, v => V.FDiv = v)))">@c.DefaultDivisionCode@(c.MultiDivision ? " +" : "")</TemplateColumn>
+                    }
+                    @if (Show("lab"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("lab", "Lab", ChoiceFilter(() => V.FLab, v => V.FLab = v, ("Y", "Yes"), ("N", "No"), ("?", "Not checked"))))">@Codes.HasLabText(c.HasLab)</TemplateColumn>
+                    }
+                    @if (Show("tz"))
+                    {
+                        <TemplateColumn TGridItem="Location" Context="c" HeaderTemplate="@(_ => Head("tz", "Time zone", null))"><span class="crumb">@c.TimeZone</span></TemplateColumn>
+                    }
+                </QuickGrid>
+            </div>
+            @if (_list.Count == 0)
+            {
+                <div class="empty qg-empty">No locations match the filters.</div>
+            }
+            <div class="qg-pager">
+                <span>@Range() of @_list.Count.ToString("N0") @(_list.Count != _all.Count ? $"(filtered from {_all.Count:N0})" : "")</span>
+                <label>Rows per page
+                    <select value="@V.PageSize" @onchange="PageSizeAsync">
+                        <option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="1000">All</option>
+                    </select>
+                </label>
+                <span class="pager">
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex == 0)" @onclick="@(() => _pg.SetCurrentPageIndexAsync(0))">«</button>
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex == 0)" @onclick="@(() => _pg.SetCurrentPageIndexAsync(_pg.CurrentPageIndex - 1))">‹</button>
+                    <span class="qg-page">Page @(_pg.CurrentPageIndex + 1) of @Math.Max(1, (_pg.LastPageIndex ?? 0) + 1)</span>
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex >= (_pg.LastPageIndex ?? 0))" @onclick="@(() => _pg.SetCurrentPageIndexAsync(_pg.CurrentPageIndex + 1))">›</button>
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex >= (_pg.LastPageIndex ?? 0))" @onclick="@(() => _pg.SetCurrentPageIndexAsync(_pg.LastPageIndex ?? 0))">»</button>
+                </span>
+            </div>
+            <div class="strip">
+                <span>Click a heading to sort (again: descending, third time: default) · filters under the headings</span>
+                <span>View remembered in this browser · <a class="lk" href="" @onclick="ResetAsync" @onclick:preventDefault>Reset view</a></span>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")] public string? Q { get; set; }
+    [SupplyParameterFromQuery(Name = "cls")] public string? Cls { get; set; }
+    [SupplyParameterFromQuery(Name = "all")] public string? All { get; set; }
+    protected override string? RouteKey => $"{Q}|{Cls}|{All}";
+
+    private static readonly (string Key, string Label, string Hint)[] Sets =
+    {
+        ("ops", "Operating", "MAIN, SATELLITE, NON_AIMS_OPERATING (not closed)"),
+        ("other", "Overhead & other", "Overhead pools, divisions, placeholders, virtual, historic"),
+        ("closed", "Closed", "Retired - crosswalk rows still resolve to them"),
+        ("all", "All rows", "Every row of md.inf_location"),
+    };
+    private static readonly (string Key, string Title)[] Hideable =
+    {
+        ("legacy", "Legacy code"), ("class", "Class"), ("life", "Lifecycle"), ("country", "Country"), ("region", "Region"), ("parent", "Parent"),
+        ("rollup", "Roll-up main"), ("aims", "AIMS office"), ("ns", "NetSuite"), ("budget", "Budget unit"), ("div", "Default division"),
+        ("lab", "Lab"), ("tz", "Time zone")
+    };
+
+    private sealed class ViewState
+    {
+        public string Set { get; set; } = "ops";
+        public string? Q { get; set; }
+        public string? Sort { get; set; }
+        public bool Desc { get; set; }
+        public string? FCode { get; set; }
+        public string? FLegacy { get; set; }
+        public string? FName { get; set; }
+        public string? FClass { get; set; }
+        public string? FLife { get; set; }
+        public string? FCountry { get; set; }
+        public string? FRegion { get; set; }
+        public string? FParent { get; set; }
+        public string? FAims { get; set; }
+        public string? FBudget { get; set; }
+        public string? FDiv { get; set; }
+        public string? FLab { get; set; }
+        public List<string> Hidden { get; set; } = new() { "rollup", "ns", "tz" };
+        public int PageSize { get; set; } = 50;
+    }
+    private const string StoreKey = "md.locations.view.v1";
+    private ViewState V = new();
+    private QuickGrid<Location>? _grid;
+    private readonly PaginationState _pg = new() { ItemsPerPage = 50 };
+    private List<Location> _all = new(), _list = new();
+    private IQueryable<Location> _items = Enumerable.Empty<Location>().AsQueryable();
+    private Dictionary<string, string> _names = new(), _countries = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("localStorage.getItem", StoreKey);
+            if (!string.IsNullOrEmpty(json)) V = JsonSerializer.Deserialize<ViewState>(json) ?? new();
+        }
+        catch { V = new(); }
+        if (V.PageSize is not (25 or 50 or 100 or 1000)) V.PageSize = 50;
+        if (!Sets.Any(s => s.Key == V.Set)) V.Set = "ops";
+        // links from Home / search override the remembered view
+        if (!string.IsNullOrEmpty(Q)) { V.Q = Q; V.Set = "all"; }
+        if (!string.IsNullOrEmpty(Cls)) { V.FClass = Cls; V.Set = "all"; }
+        if (All == "1") V.Set = "all";
+        _pg.ItemsPerPage = V.PageSize;
+        _pg.TotalItemCountChanged += OnTotalChanged;
+        await base.OnInitializedAsync();
+    }
+
+    private void OnTotalChanged(object? s, int? e) => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _all = await db.Locations.AsNoTracking().OrderBy(l => l.LocationCode).ToListAsync();
+        _names = _all.ToDictionary(l => l.LocationCode, l => l.LocationName);
+        _countries = await db.Countries.AsNoTracking().ToDictionaryAsync(c => c.Iso3, c => c.CountryName);
+        Recompute();
+    }
+
+    private string? NameOf(string? code) => code == null ? null : _names.GetValueOrDefault(code);
+
+    private static bool InSet(Location l, string set) => set switch
+    {
+        "ops" => Codes.LocationClass.Operating.Contains(l.LocationClass) && l.LifecycleStatus != "Closed",
+        "other" => !Codes.LocationClass.Operating.Contains(l.LocationClass) && l.LifecycleStatus != "Closed",
+        "closed" => l.LifecycleStatus == "Closed",
+        _ => true
+    };
+
+    private static bool Has(string? value, string? filter) =>
+        string.IsNullOrWhiteSpace(filter) || (value ?? "").Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private IEnumerable<Location> Filter(IEnumerable<Location> rows)
+    {
+        var q = V.Q?.Trim();
+        return rows.Where(l => InSet(l, V.Set)
+            && (string.IsNullOrEmpty(q) || l.LocationCode.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (l.LegacyLocationCode ?? "").Equals(q, StringComparison.OrdinalIgnoreCase)
+                || l.LocationName.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || l.AimsOfficeId?.ToString() == q || (l.CountryIso3 ?? "").Equals(q, StringComparison.OrdinalIgnoreCase) || (l.BudgetUnit ?? "").Contains(q, StringComparison.OrdinalIgnoreCase))
+            && Has(l.LocationCode, V.FCode) && Has(l.LegacyLocationCode, V.FLegacy) && Has(l.LocationName, V.FName)
+            && (V.FClass == null || l.LocationClass == V.FClass) && (V.FLife == null || l.LifecycleStatus == V.FLife)
+            && (string.IsNullOrWhiteSpace(V.FCountry) || Has(l.CountryIso3, V.FCountry) || Has(_countries.GetValueOrDefault(l.CountryIso3 ?? ""), V.FCountry))
+            && Has(l.RegionCode, V.FRegion) && Has(l.ParentLocationCode, V.FParent) && Has(l.AimsOfficeId?.ToString(), V.FAims)
+            && Has(l.BudgetUnit, V.FBudget) && Has(l.DefaultDivisionCode, V.FDiv)
+            && (V.FLab == null || (V.FLab == "?" ? l.HasLab is not ("Y" or "N") : l.HasLab == V.FLab)));
+    }
+
+    private IEnumerable<Location> Sorted(IEnumerable<Location> rows)
+    {
+        Func<Location, object?>? key = V.Sort switch
+        {
+            "code" => l => l.LocationCode, "legacy" => l => l.LegacyLocationCode, "name" => l => l.LocationName,
+            "class" => l => l.LocationClass, "life" => l => l.LifecycleStatus, "country" => l => l.CountryIso3,
+            "region" => l => l.RegionCode, "parent" => l => l.ParentLocationCode, "rollup" => l => l.RollupMainCode,
+            "aims" => l => l.AimsOfficeId, "ns" => l => l.NetsuiteCode, "budget" => l => l.BudgetUnit,
+            "div" => l => l.DefaultDivisionCode, "lab" => l => l.HasLab, "tz" => l => l.TimeZone,
+            _ => null
+        };
+        if (key == null) return rows.OrderBy(l => l.LocationName, StringComparer.OrdinalIgnoreCase);
+        var cmp = Comparer<object?>.Create((a, b) => a is string sa && b is string sb
+            ? StringComparer.OrdinalIgnoreCase.Compare(sa, sb) : Comparer<object?>.Default.Compare(a, b));
+        return V.Desc ? rows.OrderByDescending(key, cmp) : rows.OrderBy(key, cmp);
+    }
+
+    private void Recompute()
+    {
+        _list = Sorted(Filter(_all)).ToList();
+        _items = _list.AsQueryable();
+    }
+
+    private bool HasFilter => !string.IsNullOrWhiteSpace(V.Q) || new[] { V.FCode, V.FLegacy, V.FName, V.FClass, V.FLife, V.FCountry, V.FRegion,
+        V.FParent, V.FAims, V.FBudget, V.FDiv, V.FLab }.Any(f => !string.IsNullOrWhiteSpace(f));
+
+    private bool Show(string key) => !V.Hidden.Contains(key);
+
+    private async Task ChangedAsync()
+    {
+        Recompute();
+        await _pg.SetCurrentPageIndexAsync(0);
+        await SaveAsync();
+    }
+
+    private Task SetAsync(string key) { V.Set = key; return ChangedAsync(); }
+
+    private Task SortByAsync(string key)
+    {
+        if (V.Sort != key) { V.Sort = key; V.Desc = false; }
+        else if (!V.Desc) V.Desc = true;
+        else { V.Sort = null; V.Desc = false; }
+        return ChangedAsync();
+    }
+
+    private Task ClearAsync()
+    {
+        V.Q = V.FCode = V.FLegacy = V.FName = V.FClass = V.FLife = V.FCountry = V.FRegion = V.FParent = V.FAims = V.FBudget = V.FDiv = V.FLab = null;
+        return ChangedAsync();
+    }
+
+    private async Task ToggleAsync(string key, bool show)
+    {
+        if (show) V.Hidden.Remove(key); else if (!V.Hidden.Contains(key)) V.Hidden.Add(key);
+        await SaveAsync();
+    }
+
+    private async Task ShowAllAsync() { V.Hidden.Clear(); await SaveAsync(); }
+
+    private async Task PageSizeAsync(ChangeEventArgs e)
+    {
+        V.PageSize = int.TryParse(e.Value?.ToString(), out var n) && n is 25 or 50 or 100 or 1000 ? n : 50;
+        _pg.ItemsPerPage = V.PageSize;
+        await _pg.SetCurrentPageIndexAsync(0);
+        if (_grid != null) await _grid.RefreshDataAsync();
+        await SaveAsync();
+    }
+
+    private async Task ResetAsync()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.removeItem", StoreKey); } catch { }
+        V = new();
+        _pg.ItemsPerPage = V.PageSize;
+        await ChangedAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", StoreKey, JsonSerializer.Serialize(V)); } catch { }
+    }
+
+    private string Range()
+    {
+        if (_list.Count == 0) return "0";
+        var from = _pg.CurrentPageIndex * _pg.ItemsPerPage + 1;
+        return $"{from:N0}–{Math.Min(from + _pg.ItemsPerPage - 1, _list.Count):N0}";
+    }
+
+    private RenderFragment Head(string key, string title, RenderFragment? filter) =>
+        @<div class="qg-h">
+            <button type="button" class="qg-sort @(V.Sort == key ? "on" : null)" title="Sort by @title" @onclick="@(() => SortByAsync(key))">
+                @title<span class="qg-arrow">@(V.Sort != key ? "↕" : V.Desc ? "▼" : "▲")</span>
+            </button>
+            @if (filter != null) { <div class="qg-f">@filter</div> }
+        </div>;
+
+    private RenderFragment TextFilter(Func<string?> get, Action<string?> set, string placeholder = "Filter") =>
+        @<input class="qg-in" value="@get()" placeholder="@placeholder" @oninput="@(async e => { set(e.Value?.ToString()); await ChangedAsync(); })" />;
+
+    private RenderFragment ChoiceFilter(Func<string?> get, Action<string?> set, params (string Value, string Text)[] options) =>
+        @<select class="qg-in" value="@(get() ?? "")" @onchange="@(async e => { var v = e.Value?.ToString(); set(string.IsNullOrEmpty(v) ? null : v); await ChangedAsync(); })">
+            <option value="">All</option>
+            @foreach (var o in options) { <option value="@o.Value">@o.Text</option> }
+        </select>;
+
+    public override void Dispose()
+    {
+        _pg.TotalItemCountChanged -= OnTotalChanged;
+        base.Dispose();
+    }
+}

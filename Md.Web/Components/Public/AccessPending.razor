@@ -1,0 +1,27 @@
+@page "/access-pending"
+@attribute [Authorize]
+@layout PublicLayout
+@inject CurrentUser Me
+
+<PageTitle>MD · Access pending</PageTitle>
+
+<div class="panel" style="margin-top:24px">
+    <div class="ph"><h2>Access pending</h2><span class="chip warn">No role yet</span></div>
+    <div class="pb stack">
+        @if (Me.HasAccess)
+        {
+            <p>You have access now.</p>
+            <a class="btn primary" href="">Open MD</a>
+        }
+        else
+        {
+            <p>You are signed in as <b>@Me.Email</b>, but no MD role has been given to you yet.</p>
+            <p class="crumb">Ask the MD System Administrator to add your role on the Users page, then sign in again.</p>
+            <a class="btn" href="auth/signout">Sign out</a>
+        }
+    </div>
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync() => await Me.EnsureAsync();
+}

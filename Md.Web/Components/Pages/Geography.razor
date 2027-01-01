@@ -1,0 +1,224 @@
+@page "/locations/geography"
+@inherits MdPage
+@inject ReferenceService Ref
+
+<PageTitle>MD · Geography</PageTitle>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb"><a href="locations">Locations</a> / Geography</div>
+            <h1>Geography spine</h1>
+            <p>md.inf_geo_node (tree) and md.map_country_geo (dated). Moving a country adds a new dated row - the old row is ended, never rewritten.</p>
+        </div>
+        <div class="btns">
+            <div class="field inline"><label class="label">As of</label><input type="date" @bind="_asOf" @bind:after="Pick" /></div>
+            @if (Me.CanEditReference)
+            {
+                <button class="btn primary" type="button" @onclick="NewNode">Add node</button>
+            }
+        </div>
+    </div>
+
+    @if (Loading && _nodes.Count == 0)
+    {
+        <div class="loading">Loading…</div>
+    }
+    else
+    {
+        <div class="grid2">
+            <div class="panel">
+                <div class="ph"><h2>Nodes</h2><span class="crumb">countries as of @_asOf.ToString("yyyy-MM-dd")</span></div>
+                <div class="pb">
+                    <ul class="geotree">@Tree(null)</ul>
+                </div>
+            </div>
+            <div class="panel">
+                @if (_selNode == null)
+                {
+                    <div class="empty">Pick a node.</div>
+                }
+                else
+                {
+                    var n = _nodes.First(x => x.GeoNodeCode == _selNode);
+                    <div class="ph"><h2>@n.GeoNodeName</h2>
+                        <span><span class="chip neutral">@n.LevelCode</span> @if (n.IsProvisional) { <span class="chip warn">provisional</span> }</span>
+                        @if (Me.CanEditReference) { <button class="btn sm" type="button" @onclick="@(() => EditNode(n))">Edit node</button> }
+                    </div>
+                    <div class="tbl">
+                        <table>
+                            <thead><tr><th>Country</th><th>In this node since</th><th>Until</th><th>Locations</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var c in CountriesOf(_selNode))
+                                {
+                                    <tr>
+                                        <td><b class="mono">@c.Iso3</b> @_countryNames.GetValueOrDefault(c.Iso3)</td>
+                                        <td class="mono">@c.ValidFrom.ToString("yyyy-MM-dd")</td>
+                                        <td class="mono">@(c.ValidTo?.ToString("yyyy-MM-dd") ?? "open")</td>
+                                        <td class="num"><a href="@($"locations?all=1&q={c.Iso3}")">@_locCount.GetValueOrDefault(c.Iso3)</a></td>
+                                        <td class="r">
+                                            <button class="btn sm ghost" type="button" @onclick="@(() => _histIso = c.Iso3)">History</button>
+                                            @if (Me.CanEditReference) { <button class="btn sm" type="button" @onclick="@(() => Move(c.Iso3))">Move…</button> }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        @if (!CountriesOf(_selNode).Any())
+                        {
+                            <div class="empty">No countries directly in this node on that date. That is allowed (e.g. MEA carries only overhead pool 1055).</div>
+                        }
+                    </div>
+                    @if (_histIso != null)
+                    {
+                        <div class="ph"><h2>@_histIso · node history</h2><button class="btn sm ghost" type="button" @onclick="@(() => _histIso = null)">Hide</button></div>
+                        <div class="tbl">
+                            <table>
+                                <thead><tr><th>Node</th><th>From</th><th>To</th></tr></thead>
+                                <tbody>
+                                    @foreach (var h in _map.Where(m => m.Iso3 == _histIso).OrderByDescending(m => m.ValidFrom))
+                                    {
+                                        <tr><td>@h.GeoNodeCode · @_nodes.FirstOrDefault(x => x.GeoNodeCode == h.GeoNodeCode)?.GeoNodeName</td>
+                                            <td class="mono">@h.ValidFrom.ToString("yyyy-MM-dd")</td><td class="mono">@(h.ValidTo?.ToString("yyyy-MM-dd") ?? "open")</td></tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+                @if (_unmapped.Count > 0)
+                {
+                    <div class="ph"><h2>Countries without a node on this date</h2><span class="chip warn">@_unmapped.Count</span></div>
+                    <div class="pb">
+                        @foreach (var c in _unmapped)
+                        {
+                            <button class="chip btnchip warn" style="margin:2px" type="button" disabled="@(!Me.CanEditReference)" @onclick="@(() => Move(c.Iso3))">@c.Iso3 · @c.CountryName</button>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+@if (_moveIso != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>Move @_moveIso · @_countryNames.GetValueOrDefault(_moveIso)</h2></div>
+        <div class="pb stack">
+            <div class="field"><label class="label">New geo node</label>
+                <select @bind="_moveNode"><option value="">—</option>@foreach (var x in _nodes.OrderBy(x => x.GeoNodeName)) { <option value="@x.GeoNodeCode">@x.GeoNodeName (@x.LevelCode)</option> }</select></div>
+            <div class="field"><label class="label">Effective from</label><input type="date" @bind="_moveFrom" />
+                <span class="hint">The current row ends the day before. Rows are never back-dated over an existing one.</span></div>
+            <div class="field"><label class="label">Reason <span class="req">*</span></label><input @bind="_moveReason" maxlength="400" /></div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _moveIso = null)">Cancel</button>
+                <button class="btn primary" type="button" @onclick="MoveAsync">Move</button></div>
+        </div>
+    </div></div>
+}
+@if (_edit != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>@(_editNew ? "Add geo node" : "Edit " + _edit.GeoNodeCode)</h2></div>
+        <div class="pb stack">
+            <div class="form">
+                <div class="field"><label class="label">Code</label><input @bind="_edit.GeoNodeCode" disabled="@(!_editNew)" maxlength="20" /></div>
+                <div class="field span2"><label class="label">Name</label><input @bind="_edit.GeoNodeName" maxlength="160" /></div>
+                <div class="field"><label class="label">Level</label>
+                    <select @bind="_edit.LevelCode">@foreach (var l in Codes.GeoLevels) { <option value="@l">@l</option> }</select></div>
+                <div class="field span2"><label class="label">Parent</label>
+                    <select @bind="_edit.ParentNodeCode"><option value="">— (GLOBAL only)</option>@foreach (var x in _nodes.Where(x => x.GeoNodeCode != _edit.GeoNodeCode)) { <option value="@x.GeoNodeCode">@x.GeoNodeName</option> }</select></div>
+                <div class="field"><label class="label">Sort order</label><input type="number" @bind="_edit.SortOrder" /></div>
+                <div class="field inline" style="align-self:end"><input type="checkbox" id="prov" @bind="_edit.IsProvisional" /><label for="prov">Provisional</label></div>
+            </div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _edit = null)">Cancel</button>
+                <button class="btn primary" type="button" @onclick="SaveNodeAsync">Save</button></div>
+        </div>
+    </div></div>
+}
+
+@code {
+    private List<GeoNode> _nodes = new();
+    private List<CountryGeo> _map = new();
+    private Dictionary<string, string> _countryNames = new();
+    private Dictionary<string, int> _locCount = new();
+    private List<Country> _unmapped = new();
+    private DateOnly _asOf = DateOnly.FromDateTime(DateTime.UtcNow);
+    private string? _selNode, _histIso;
+    private string? _moveIso, _moveNode, _moveReason;
+    private DateOnly _moveFrom = DateOnly.FromDateTime(DateTime.UtcNow);
+    private GeoNode? _edit;
+    private bool _editNew;
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _nodes = await db.GeoNodes.AsNoTracking().OrderBy(n => n.SortOrder).ThenBy(n => n.GeoNodeName).ToListAsync();
+        _map = await db.CountryGeos.AsNoTracking().ToListAsync();
+        var countries = await db.Countries.AsNoTracking().OrderBy(c => c.CountryName).ToListAsync();
+        _countryNames = countries.ToDictionary(c => c.Iso3, c => c.CountryName);
+        _locCount = await db.Locations.Where(l => l.CountryIso3 != null && l.LifecycleStatus != "Closed")
+            .GroupBy(l => l.CountryIso3!).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+        _selNode ??= _nodes.FirstOrDefault(n => n.ParentNodeCode == null)?.GeoNodeCode;
+        Pick();
+    }
+
+    private void Pick() => _unmapped = _countryNames.Keys.Where(k => !_map.Any(m => m.Iso3 == k && Current(m)))
+        .Select(k => new Country { Iso3 = k, CountryName = _countryNames[k] }).ToList();
+
+    private bool Current(CountryGeo m) => m.ValidFrom <= _asOf && (m.ValidTo == null || m.ValidTo >= _asOf);
+
+    private IEnumerable<CountryGeo> CountriesOf(string node) =>
+        _map.Where(m => m.GeoNodeCode == node && Current(m)).OrderBy(m => _countryNames.GetValueOrDefault(m.Iso3));
+
+    private int CountUnder(string node)
+    {
+        var n = CountriesOf(node).Count();
+        foreach (var c in _nodes.Where(x => x.ParentNodeCode == node)) n += CountUnder(c.GeoNodeCode);
+        return n;
+    }
+
+    private RenderFragment Tree(string? parent) => __builder =>
+    {
+        foreach (var n in _nodes.Where(x => x.ParentNodeCode == parent))
+        {
+            <li>
+                <span class="geonode @(_selNode == n.GeoNodeCode ? "on" : null)" @onclick="@(() => { _selNode = n.GeoNodeCode; _histIso = null; })">
+                    <b>@n.GeoNodeName</b> <span class="mono crumb">@n.GeoNodeCode</span>
+                    <span class="cnt">@CountriesOf(n.GeoNodeCode).Count() / @CountUnder(n.GeoNodeCode)</span>
+                    @if (n.IsProvisional) { <span class="chip warn">prov.</span> }
+                </span>
+                @if (_nodes.Any(x => x.ParentNodeCode == n.GeoNodeCode))
+                {
+                    <ul>@Tree(n.GeoNodeCode)</ul>
+                }
+            </li>
+        }
+    };
+
+    private void Move(string iso3)
+    {
+        _moveIso = iso3;
+        _moveNode = null;
+        _moveReason = null;
+        _moveFrom = DateOnly.FromDateTime(DateTime.UtcNow);
+    }
+
+    private async Task MoveAsync()
+    {
+        if (await RunAsync(() => Ref.MoveCountryAsync(_moveIso!, _moveNode ?? "", _moveFrom, _moveReason), $"{_moveIso} moved.")) _moveIso = null;
+    }
+
+    private void NewNode() { _edit = new GeoNode { LevelCode = "SUB_GEO_REGION", ParentNodeCode = _selNode, IsProvisional = true }; _editNew = true; }
+
+    private void EditNode(GeoNode n)
+    {
+        _edit = new GeoNode { GeoNodeCode = n.GeoNodeCode, GeoNodeName = n.GeoNodeName, ParentNodeCode = n.ParentNodeCode, LevelCode = n.LevelCode, SortOrder = n.SortOrder, IsProvisional = n.IsProvisional };
+        _editNew = false;
+    }
+
+    private async Task SaveNodeAsync()
+    {
+        if (await RunAsync(() => Ref.SaveGeoNodeAsync(_edit!, _editNew), "Node saved.")) _edit = null;
+    }
+}

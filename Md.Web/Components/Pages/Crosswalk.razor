@@ -1,0 +1,504 @@
+@page "/locations/crosswalk"
+@inherits MdPage
+@inject CrosswalkService Svc
+@inject IJSRuntime JS
+
+<PageTitle>MD · Crosswalk review</PageTitle>
+<HeadContent><link rel="stylesheet" href="css/grid.css" /></HeadContent>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb"><a href="locations">Locations</a> / Crosswalk</div>
+            <h1>Crosswalk review</h1>
+            <p>md.map_location_source · what every source system calls a location. Approval is a person: each approval is stamped with your name.</p>
+        </div>
+        <div class="btns">
+            <a class="btn" href="export/crosswalk.xlsx" target="_blank"><Icon Name="download" Plain="true" /> Excel</a>
+        </div>
+    </div>
+
+    @if (!Me.CanReviewAny)
+    {
+        <div class="note info"><b>Read only.</b> Data stewards approve rows for their source groups; the master-data owner for all.</div>
+    }
+    else if (!Me.IsOwner && !Me.StewardScopes.Contains("*"))
+    {
+        <div class="note info"><b>Your scope:</b> @string.Join(", ", Me.StewardScopes) sources. Rows of other sources are shown but cannot be ticked.</div>
+    }
+
+    <div class="cards">
+        @foreach (var (key, label, hint) in Views)
+        {
+            <button type="button" class="typecard regcard @(V.View == key ? "on total" : null)" title="@hint" @onclick="@(() => ViewAsync(key))">
+                <div class="top-row"><span class="label">@label</span></div>
+                <div class="big">@_all.Count(r => InView(r, key)).ToString("N0")</div>
+                <div class="sub">@hint</div>
+            </button>
+        }
+    </div>
+
+    <div class="panel">
+        <div class="ph">
+            <div class="filters">
+                <div class="field"><label class="label">Source</label>
+                    <select value="@(V.Src ?? "")" @onchange="@(async e => { V.Src = NullIfEmpty(e.Value); await ChangedAsync(); })">
+                        <option value="">All sources</option>
+                        @foreach (var s in _sources.Where(s => _all.Any(r => r.SourceSystem == s.SourceCode)))
+                        {
+                            <option value="@s.SourceCode">@s.SourceCode (@_all.Count(r => r.SourceSystem == s.SourceCode && InView(r, V.View)))</option>
+                        }
+                    </select></div>
+                <div class="field"><label class="label">Group</label>
+                    <select value="@(V.Group ?? "")" @onchange="@(async e => { V.Group = NullIfEmpty(e.Value); await ChangedAsync(); })">
+                        <option value="">All</option>
+                        @foreach (var g in _sources.Select(s => s.SourceGroup).Where(g => g != null).Distinct().OrderBy(g => g)) { <option value="@g">@g</option> }
+                    </select></div>
+                <div class="field"><label class="label">Confidence</label>
+                    <select value="@(V.Conf ?? "")" @onchange="@(async e => { V.Conf = NullIfEmpty(e.Value); await ChangedAsync(); })">
+                        <option value="">All</option>
+                        @foreach (var c in Codes.Xref.Confidence) { <option value="@c">@c</option> }
+                    </select></div>
+                <div class="field"><label class="label">Method</label>
+                    <select value="@(V.Method ?? "")" @onchange="@(async e => { V.Method = NullIfEmpty(e.Value); await ChangedAsync(); })">
+                        <option value="">All</option>
+                        @foreach (var m in Codes.Xref.Method) { <option value="@m">@m</option> }
+                    </select></div>
+                <div class="field"><label class="label">Assigned</label>
+                    <select value="@(V.Assigned ?? "")" @onchange="@(async e => { V.Assigned = NullIfEmpty(e.Value); await ChangedAsync(); })">
+                        <option value="">Anyone</option><option value="me">To me</option><option value="none">Unassigned</option>
+                    </select></div>
+                <div class="field"><label class="label">Search</label>
+                    <input value="@V.Q" placeholder="source value, key, LOC-, note" @oninput="@(async e => { V.Q = e.Value?.ToString(); await ChangedAsync(); })" style="min-width:220px" /></div>
+                @if (!string.IsNullOrEmpty(V.Loc))
+                {
+                    <span class="chip info">Location @V.Loc <button class="chip btnchip info" type="button" title="Remove" @onclick="@(async () => { V.Loc = null; await ChangedAsync(); })">✕</button></span>
+                }
+                @if (HasFilter)
+                {
+                    <button class="btn sm ghost" type="button" @onclick="ClearAsync">Clear filters</button>
+                }
+            </div>
+        </div>
+
+        @if (Me.CanReviewAny && _sel.Count > 0)
+        {
+            <div class="selbar">
+                <span><b>@_sel.Count</b> selected</span>
+                <button class="btn sm primary" type="button" @onclick="ApproveAsync" title="Stamps your name and the time on each row">Approve</button>
+                <button class="btn sm" type="button" @onclick="@(() => Ask("REJECTED"))">Reject…</button>
+                <button class="btn sm" type="button" @onclick="@(() => Ask("OUT_OF_SCOPE"))">Out of scope…</button>
+                <button class="btn sm" type="button" @onclick="@(() => Ask("UNIT_NO_LOCATION"))">Unit, no location…</button>
+                <button class="btn sm" type="button" @onclick="@(() => Ask("TO_REVIEW"))">Back to review…</button>
+                <button class="btn sm" type="button" @onclick="@(() => AssignAsync(Me.Name))">Assign to me</button>
+                <button class="btn sm" type="button" @onclick="@(() => { _ask = "assign"; _askText = null; })">Assign to…</button>
+                <button class="btn sm ghost" type="button" @onclick="@(() => _sel.Clear())">Clear selection</button>
+            </div>
+        }
+
+        @if (Loading)
+        {
+            <div class="loading">Loading…</div>
+        }
+        else
+        {
+            <div class="tbl qg-wrap">
+                <QuickGrid @ref="_grid" TGridItem="LocationSource" Items="_items" Pagination="_pg" Class="qg" RowClass="@(r => _sel.Contains(r.MapSk) ? "click on" : "click")">
+                    <TemplateColumn TGridItem="LocationSource" Context="r" Class="ck" HeaderTemplate="@(_ => SelectAllHead())">
+                        <input type="checkbox" checked="@_sel.Contains(r.MapSk)" disabled="@(!CanReview(r))" title="@(CanReview(r) ? null : "Not in your steward scope")"
+                               @onchange="@(e => Toggle(r.MapSk, (bool)e.Value!))" />
+                    </TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" HeaderTemplate="@(_ => Head("src", "Source"))"><b class="mono">@r.SourceSystem</b></TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" Class="wraptext" HeaderTemplate="@(_ => Head("val", "Source value"))">
+                        <a href="" class="lk" @onclick="@(() => Open(r))" @onclick:preventDefault>@(r.SourceValue ?? r.SourceKey ?? "(no value)")</a>
+                        @if (r.SourceId != null) { <div class="crumb mono">id @r.SourceId</div> }
+                    </TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" HeaderTemplate="@(_ => Head("loc", "Location"))">
+                        @if (r.LocationCode != null)
+                        {
+                            <a class="mono" href="locations/@r.LocationCode">@r.LocationCode</a>
+                            <div class="crumb">@_names.GetValueOrDefault(r.LocationCode)</div>
+                        }
+                        else if (r.BudgetUnit != null) { <span class="crumb">budget unit: @r.BudgetUnit</span> }
+                        else if (r.LegalEntityCode != null) { <span class="crumb">entity: @r.LegalEntityCode</span> }
+                        else { <span class="crumb">—</span> }
+                    </TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" HeaderTemplate="@(_ => Head("lvl", "Target"))"><span class="mono crumb">@r.TargetLevel</span> <span class="mono">@r.BusinessLine</span>@if (r.IsPrimary) { <span class="chip info" style="margin-left:4px">P</span> }</TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" HeaderTemplate="@(_ => Head("method", "Method"))"><span class="mono">@r.MatchMethod</span></TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" HeaderTemplate="@(_ => Head("conf", "Confidence"))"><Chip Value="@r.Confidence" /></TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" HeaderTemplate="@(_ => Head("status", "Status"))">
+                        <Chip Value="@r.Status" />
+                        @if (r.Status == "APPROVED") { <div class="crumb">@(r.ApprovedBy ?? "generator - confirm")</div> }
+                        else if (r.ReviewReason != null) { <div class="crumb" title="@r.ReviewReason">@Short(r.ReviewReason)</div> }
+                    </TemplateColumn>
+                    <TemplateColumn TGridItem="LocationSource" Context="r" HeaderTemplate="@(_ => Head("asg", "Assigned"))"><span class="crumb">@r.AssignedTo</span></TemplateColumn>
+                </QuickGrid>
+            </div>
+            @if (_list.Count == 0)
+            {
+                <div class="empty qg-empty">Nothing to show for these filters.</div>
+            }
+            <div class="qg-pager">
+                <span>@Range() of @_list.Count.ToString("N0") @(_list.Count != _all.Count ? $"(filtered from {_all.Count:N0})" : "")</span>
+                <label>Rows per page
+                    <select value="@V.PageSize" @onchange="PageSizeAsync">
+                        <option value="25">25</option><option value="50">50</option><option value="100">100</option><option value="1000">All</option>
+                    </select>
+                </label>
+                <span class="pager">
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex == 0)" @onclick="@(() => _pg.SetCurrentPageIndexAsync(0))">«</button>
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex == 0)" @onclick="@(() => _pg.SetCurrentPageIndexAsync(_pg.CurrentPageIndex - 1))">‹</button>
+                    <span class="qg-page">Page @(_pg.CurrentPageIndex + 1) of @Math.Max(1, (_pg.LastPageIndex ?? 0) + 1)</span>
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex >= (_pg.LastPageIndex ?? 0))" @onclick="@(() => _pg.SetCurrentPageIndexAsync(_pg.CurrentPageIndex + 1))">›</button>
+                    <button class="btn sm" type="button" disabled="@(_pg.CurrentPageIndex >= (_pg.LastPageIndex ?? 0))" @onclick="@(() => _pg.SetCurrentPageIndexAsync(_pg.LastPageIndex ?? 0))">»</button>
+                </span>
+            </div>
+            <div class="strip">
+                <span>Click a source value to see the evidence and set its location · tick rows for bulk actions (the header box ticks the rows of this page)</span>
+                <span>View remembered in this browser · <a class="lk" href="" @onclick="ResetAsync" @onclick:preventDefault>Reset view</a></span>
+            </div>
+        }
+    </div>
+</div>
+
+@* ---------------------------------------------------------------- reason / assign dialog *@
+@if (_ask != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>@(_ask == "assign" ? "Assign" : "Set status " + _ask) · @_sel.Count row(s)</h2></div>
+        <div class="pb stack">
+            @if (_ask == "assign")
+            {
+                <div class="field"><label class="label">Assign to</label>
+                    <input @bind="_askText" list="stewards" placeholder="name (empty = unassign)" />
+                    <datalist id="stewards">@foreach (var s in _stewards) { <option value="@s" /> }</datalist></div>
+            }
+            else
+            {
+                <div class="field"><label class="label">Reason @if (Codes.Xref.NeedsReason.Contains(_ask)) { <span class="req">*</span> }</label>
+                    <input @bind="_askText" maxlength="800" placeholder="kept on the row and in the change log" /></div>
+            }
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _ask = null)">Cancel</button>
+                <button class="btn primary" type="button" @onclick="AskOkAsync">OK</button></div>
+        </div>
+    </div></div>
+}
+
+@* ---------------------------------------------------------------- row dialog *@
+@if (_row != null)
+{
+    <div class="dialog"><div class="panel wide">
+        <div class="ph"><h2>@_row.SourceSystem · @(_row.SourceValue ?? _row.SourceKey)</h2><Chip Value="@_row.Status" /></div>
+        <div class="pb stack">
+            <dl class="kv">
+                <dt>Source object</dt><dd>@_row.SourceObject</dd>
+                <dt>Source key</dt><dd>@_row.SourceKey</dd>
+                <dt>Source id</dt><dd>@_row.SourceId</dd>
+                <dt>Target level</dt><dd>@_row.TargetLevel</dd>
+                <dt>Budget unit / entity</dt><dd>@(_row.BudgetUnit ?? _row.LegalEntityCode ?? "—")</dd>
+                <dt>Match</dt><dd>@_row.MatchMethod · @_row.Confidence @(_row.MatchNote != null ? " · " + _row.MatchNote : "")</dd>
+                <dt>Evidence</dt><dd class="wrap">@_row.Evidence</dd>
+                <dt>Notes</dt><dd class="wrap">@_row.Notes</dd>
+                <dt>Last review</dt><dd>@(_row.ReviewedBy != null ? $"{_row.ReviewedBy} · {_row.ReviewedUtc:yyyy-MM-dd HH:mm} · {_row.ReviewReason}" : "—")</dd>
+                <dt>Approved</dt><dd>@(_row.Status == "APPROVED" ? (_row.ApprovedBy != null ? $"{_row.ApprovedBy} · {_row.ApprovedUtc:yyyy-MM-dd}" : "by the generator - not yet confirmed") : "—")</dd>
+            </dl>
+            @if (_candidates.Count > 0)
+            {
+                <div class="crumb">Name candidates: @foreach (var c in _candidates) { <button class="chip btnchip info" type="button" style="margin:2px" @onclick="@(() => _tLoc = c.Code)">@c.Code · @_names.GetValueOrDefault(c.Code)</button> }</div>
+            }
+            @if (CanReview(_row))
+            {
+                <div class="form">
+                    <div class="field span2"><label class="label">Location</label>
+                        <LocPicker @bind-Value="_tLoc" Options="_opts" /><span class="hint">@(_tLoc == null ? "none" : _names.GetValueOrDefault(_tLoc))</span></div>
+                    <div class="field"><label class="label">Business line</label>
+                        <select @bind="_tBl">@foreach (var b in Codes.Xref.BusinessLine) { <option value="@b">@b</option> }</select></div>
+                    <div class="field inline" style="align-self:end"><input type="checkbox" id="tprim" @bind="_tPrimary" /><label for="tprim">Primary row for this source</label></div>
+                    <div class="field span4"><label class="label">Note</label><input @bind="_tNote" maxlength="800" /></div>
+                </div>
+                <div class="btns">
+                    <button class="btn" type="button" @onclick="@(() => _row = null)">Close</button>
+                    <button class="btn" type="button" @onclick="@(() => SaveTargetAsync(false))">Save (stays to review)</button>
+                    <button class="btn primary" type="button" @onclick="@(() => SaveTargetAsync(true))">Save &amp; approve</button>
+                </div>
+            }
+            else
+            {
+                <div class="btns"><button class="btn" type="button" @onclick="@(() => _row = null)">Close</button></div>
+            }
+        </div>
+    </div></div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "src")] public string? QSrc { get; set; }
+    [SupplyParameterFromQuery(Name = "loc")] public string? QLoc { get; set; }
+    [SupplyParameterFromQuery(Name = "conf")] public string? QConf { get; set; }
+    [SupplyParameterFromQuery(Name = "view")] public string? QView { get; set; }
+    protected override string? RouteKey => $"{QSrc}|{QLoc}|{QConf}|{QView}";
+
+    private static readonly (string Key, string Label, string Hint)[] Views =
+    {
+        ("backlog", "Backlog", "TO_REVIEW and UNMAPPED"),
+        ("unconfirmed", "Approved, no approver", "Set by the generator - confirm or reject"),
+        ("approved", "Approved by a person", "APPROVED with approved_by"),
+        ("closed", "Rejected / out of scope", "REJECTED, OUT_OF_SCOPE, UNIT_NO_LOCATION"),
+        ("all", "All rows", "Every crosswalk row"),
+    };
+
+    private sealed class ViewState
+    {
+        public string View { get; set; } = "backlog";
+        public string? Src { get; set; }
+        public string? Group { get; set; }
+        public string? Conf { get; set; }
+        public string? Method { get; set; }
+        public string? Assigned { get; set; }
+        public string? Loc { get; set; }
+        public string? Q { get; set; }
+        public string? Sort { get; set; }
+        public bool Desc { get; set; }
+        public int PageSize { get; set; } = 50;
+    }
+    private const string StoreKey = "md.crosswalk.view.v1";
+    private ViewState V = new();
+    private QuickGrid<LocationSource>? _grid;
+    private readonly PaginationState _pg = new() { ItemsPerPage = 50 };
+    private List<LocationSource> _all = new(), _list = new();
+    private IQueryable<LocationSource> _items = Enumerable.Empty<LocationSource>().AsQueryable();
+    private List<SourceSystem> _sources = new();
+    private Dictionary<string, string?> _groups = new();
+    private Dictionary<string, string> _names = new();
+    private List<LocPicker.Opt> _opts = new();
+    private List<string> _stewards = new();
+    private readonly HashSet<int> _sel = new();
+
+    private string? _ask, _askText;
+    private LocationSource? _row;
+    private string? _tLoc, _tNote;
+    private string _tBl = "ALL";
+    private bool _tPrimary;
+    private List<LocPicker.Opt> _candidates = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("localStorage.getItem", StoreKey);
+            if (!string.IsNullOrEmpty(json)) V = JsonSerializer.Deserialize<ViewState>(json) ?? new();
+        }
+        catch { V = new(); }
+        if (V.PageSize is not (25 or 50 or 100 or 1000)) V.PageSize = 50;
+        if (!Views.Any(v => v.Key == V.View)) V.View = "backlog";
+        if (!string.IsNullOrEmpty(QSrc)) { V.Src = QSrc; V.Group = null; }
+        if (!string.IsNullOrEmpty(QLoc)) { V.Loc = QLoc; V.View = "all"; }
+        if (!string.IsNullOrEmpty(QConf)) { V.Conf = QConf; V.View = "all"; }
+        if (!string.IsNullOrEmpty(QView) && Views.Any(v => v.Key == QView)) V.View = QView;
+        _pg.ItemsPerPage = V.PageSize;
+        _pg.TotalItemCountChanged += OnTotalChanged;
+        await base.OnInitializedAsync();
+    }
+
+    private void OnTotalChanged(object? s, int? e) => _ = InvokeAsync(StateHasChanged);
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _all = await db.Sources.AsNoTracking().ToListAsync();
+        _sources = await db.SourceSystems.AsNoTracking().OrderBy(s => s.SourceCode).ToListAsync();
+        _groups = _sources.ToDictionary(s => s.SourceCode, s => s.SourceGroup);
+        _names = await db.Locations.AsNoTracking().ToDictionaryAsync(l => l.LocationCode, l => l.LocationName);
+        _opts = await LocationOptionsAsync();
+        _stewards = await db.Users.Where(u => u.IsActive && u.Roles.Any(r => r.RoleCode == Codes.Roles.Steward || r.RoleCode == Codes.Roles.Owner))
+                                  .Select(u => u.DisplayName).OrderBy(x => x).ToListAsync();
+        _sel.RemoveWhere(id => !_all.Any(r => r.MapSk == id));
+        Recompute();
+    }
+
+    private bool CanReview(LocationSource r) => Me.CanReview(_groups.GetValueOrDefault(r.SourceSystem));
+
+    private static bool InView(LocationSource r, string view) => view switch
+    {
+        "backlog" => r.Status is "TO_REVIEW" or "UNMAPPED",
+        "unconfirmed" => r.Status == "APPROVED" && r.ApprovedBy == null,
+        "approved" => r.Status == "APPROVED" && r.ApprovedBy != null,
+        "closed" => r.Status is "REJECTED" or "OUT_OF_SCOPE" or "UNIT_NO_LOCATION",
+        _ => true
+    };
+
+    private IEnumerable<LocationSource> Filter(IEnumerable<LocationSource> rows)
+    {
+        var q = V.Q?.Trim();
+        return rows.Where(r => InView(r, V.View)
+            && (V.Src == null || r.SourceSystem == V.Src)
+            && (V.Group == null || _groups.GetValueOrDefault(r.SourceSystem) == V.Group)
+            && (V.Conf == null || r.Confidence == V.Conf)
+            && (V.Method == null || r.MatchMethod == V.Method)
+            && (V.Loc == null || r.LocationCode == V.Loc)
+            && (V.Assigned == null || (V.Assigned == "me" ? r.AssignedTo == Me.Name : r.AssignedTo == null))
+            && (string.IsNullOrEmpty(q) || (r.SourceValue ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (r.SourceKey ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (r.LocationCode ?? "").Equals(q, StringComparison.OrdinalIgnoreCase)
+                || (r.LegacyLocationCode ?? "").Equals(q, StringComparison.OrdinalIgnoreCase)
+                || (r.MatchNote ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (r.Evidence ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
+                || r.SourceId?.ToString() == q));
+    }
+
+    private IEnumerable<LocationSource> Sorted(IEnumerable<LocationSource> rows)
+    {
+        Func<LocationSource, string?>? key = V.Sort switch
+        {
+            "src" => r => r.SourceSystem, "val" => r => r.SourceValue ?? r.SourceKey, "loc" => r => r.LocationCode,
+            "lvl" => r => r.TargetLevel + r.BusinessLine, "method" => r => r.MatchMethod, "conf" => r => ConfRank(r.Confidence),
+            "status" => r => r.Status, "asg" => r => r.AssignedTo, _ => null
+        };
+        if (key == null) return rows.OrderBy(r => r.SourceSystem).ThenBy(r => r.SourceValue ?? r.SourceKey, StringComparer.OrdinalIgnoreCase);
+        return V.Desc ? rows.OrderByDescending(key, StringComparer.OrdinalIgnoreCase) : rows.OrderBy(key, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string ConfRank(string c) => c switch { "HIGH" => "1", "MEDIUM" => "2", "LOW" => "3", _ => "4" };
+
+    private void Recompute()
+    {
+        _list = Sorted(Filter(_all)).ToList();
+        _items = _list.AsQueryable();
+    }
+
+    private bool HasFilter => new[] { V.Src, V.Group, V.Conf, V.Method, V.Assigned, V.Loc, V.Q }.Any(f => !string.IsNullOrWhiteSpace(f));
+    private static string? NullIfEmpty(object? v) => string.IsNullOrEmpty(v?.ToString()) ? null : v!.ToString();
+    private static string Short(string s) => s.Length > 40 ? s[..40] + "…" : s;
+
+    private async Task ChangedAsync()
+    {
+        Recompute();
+        _sel.Clear();
+        await _pg.SetCurrentPageIndexAsync(0);
+        await SaveAsync();
+    }
+
+    private Task ViewAsync(string key) { V.View = key; return ChangedAsync(); }
+
+    private Task SortByAsync(string key)
+    {
+        if (V.Sort != key) { V.Sort = key; V.Desc = false; }
+        else if (!V.Desc) V.Desc = true;
+        else { V.Sort = null; V.Desc = false; }
+        return ChangedAsync();
+    }
+
+    private Task ClearAsync()
+    {
+        V.Src = V.Group = V.Conf = V.Method = V.Assigned = V.Loc = V.Q = null;
+        return ChangedAsync();
+    }
+
+    private async Task PageSizeAsync(ChangeEventArgs e)
+    {
+        V.PageSize = int.TryParse(e.Value?.ToString(), out var n) && n is 25 or 50 or 100 or 1000 ? n : 50;
+        _pg.ItemsPerPage = V.PageSize;
+        await _pg.SetCurrentPageIndexAsync(0);
+        if (_grid != null) await _grid.RefreshDataAsync();
+        await SaveAsync();
+    }
+
+    private async Task ResetAsync()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.removeItem", StoreKey); } catch { }
+        V = new();
+        _pg.ItemsPerPage = V.PageSize;
+        await ChangedAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        try { await JS.InvokeVoidAsync("localStorage.setItem", StoreKey, JsonSerializer.Serialize(V)); } catch { }
+    }
+
+    private string Range()
+    {
+        if (_list.Count == 0) return "0";
+        var from = _pg.CurrentPageIndex * _pg.ItemsPerPage + 1;
+        return $"{from:N0}–{Math.Min(from + _pg.ItemsPerPage - 1, _list.Count):N0}";
+    }
+
+    // ---------------------------------------------------------------- selection + bulk
+    private IEnumerable<LocationSource> PageRows => _list.Skip(_pg.CurrentPageIndex * _pg.ItemsPerPage).Take(_pg.ItemsPerPage);
+
+    private void Toggle(int id, bool on) { if (on) _sel.Add(id); else _sel.Remove(id); }
+
+    private RenderFragment SelectAllHead() => __builder =>
+    {
+        var page = PageRows.Where(CanReview).ToList();
+        var all = page.Count > 0 && page.All(r => _sel.Contains(r.MapSk));
+        <input type="checkbox" title="Tick / untick the rows of this page" checked="@all" disabled="@(!Me.CanReviewAny || page.Count == 0)"
+               @onchange="@(e => { foreach (var r in page) Toggle(r.MapSk, (bool)e.Value!); })" />
+    };
+
+    private async Task ApproveAsync()
+    {
+        CrosswalkService.BulkResult? res = null;
+        if (await RunAsync(async () => res = await Svc.ApproveAsync(_sel, null)) && res != null)
+        {
+            Toast.Show(res.Text("approved"));
+            _sel.Clear();
+        }
+    }
+
+    private void Ask(string status) { _ask = status; _askText = null; }
+
+    private async Task AskOkAsync()
+    {
+        CrosswalkService.BulkResult? res = null;
+        var verb = _ask == "assign" ? "assigned" : "set to " + _ask;
+        var ok = _ask == "assign"
+            ? await RunAsync(async () => res = await Svc.AssignAsync(_sel, _askText))
+            : await RunAsync(async () => res = await Svc.SetStatusAsync(_sel, _ask!, _askText));
+        if (ok && res != null)
+        {
+            Toast.Show(res.Text(verb));
+            _sel.Clear();
+            _ask = null;
+        }
+    }
+
+    private async Task AssignAsync(string who)
+    {
+        CrosswalkService.BulkResult? res = null;
+        if (await RunAsync(async () => res = await Svc.AssignAsync(_sel, who)) && res != null) { Toast.Show(res.Text("assigned to you")); _sel.Clear(); }
+    }
+
+    // ---------------------------------------------------------------- one row
+    private void Open(LocationSource r)
+    {
+        _row = r;
+        _tLoc = r.LocationCode;
+        _tBl = r.BusinessLine;
+        _tPrimary = r.IsPrimary;
+        _tNote = null;
+        // name candidates: locations whose name shares the longest word of the source value
+        var words = (r.SourceValue ?? "").Split(new[] { ' ', ',', '-', '(', ')', '|', '/' }, StringSplitOptions.RemoveEmptyEntries)
+                                         .Where(w => w.Length >= 4 && !w.Equals("AmSpec", StringComparison.OrdinalIgnoreCase)).OrderByDescending(w => w.Length).Take(2).ToList();
+        _candidates = words.Count == 0 ? new()
+            : _opts.Where(o => words.Any(w => o.Text.Contains(w, StringComparison.OrdinalIgnoreCase)) && o.Code != r.LocationCode && !o.Text.EndsWith("(closed)")).Take(8).ToList();
+    }
+
+    private async Task SaveTargetAsync(bool approve)
+    {
+        if (await RunAsync(() => Svc.SetTargetAsync(_row!.MapSk, _tLoc, _tBl, _tPrimary, _tNote, approve), approve ? "Saved and approved." : "Saved."))
+            _row = null;
+    }
+
+    private RenderFragment Head(string key, string title) =>
+        @<div class="qg-h">
+            <button type="button" class="qg-sort @(V.Sort == key ? "on" : null)" title="Sort by @title" @onclick="@(() => SortByAsync(key))">
+                @title<span class="qg-arrow">@(V.Sort != key ? "↕" : V.Desc ? "▼" : "▲")</span>
+            </button>
+        </div>;
+
+    public override void Dispose()
+    {
+        _pg.TotalItemCountChanged -= OnTotalChanged;
+        base.Dispose();
+    }
+}

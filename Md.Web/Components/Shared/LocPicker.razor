@@ -1,0 +1,35 @@
+@* Location picker: type a code, legacy code or name; the list shows matches. Value = location_code. *@
+<input class="@Class" list="@_id" value="@Value" placeholder="@Placeholder" disabled="@Disabled"
+       @onchange="@(e => Changed(e.Value?.ToString()))" />
+<datalist id="@_id">
+    @foreach (var l in Options)
+    {
+        <option value="@l.Code">@l.Text</option>
+    }
+</datalist>
+
+@code {
+    public sealed record Opt(string Code, string Text);
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+    [Parameter] public IReadOnlyList<Opt> Options { get; set; } = Array.Empty<Opt>();
+    [Parameter] public string? Placeholder { get; set; } = "LOC-… or name";
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    private readonly string _id = "lp" + Guid.NewGuid().ToString("N")[..8];
+
+    private async Task Changed(string? v)
+    {
+        v = string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+        // a typed legacy code or exact name resolves to its LOC- code
+        if (v != null && !v.StartsWith("LOC-", StringComparison.OrdinalIgnoreCase))
+        {
+            var hit = Options.FirstOrDefault(o => o.Text.StartsWith(v + " ·", StringComparison.OrdinalIgnoreCase)
+                                               || o.Text.Contains("· " + v, StringComparison.OrdinalIgnoreCase));
+            if (hit != null) v = hit.Code;
+        }
+        else if (v != null) v = v.ToUpperInvariant();
+        Value = v;
+        await ValueChanged.InvokeAsync(v);
+    }
+}

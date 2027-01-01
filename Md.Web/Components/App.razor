@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <base href="/" />
+    <title>MD · Master Data Management</title>
+    <link rel="icon" href="favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png" />
+    <link rel="apple-touch-icon" href="img/apple-touch-icon.png" />
+    <meta name="theme-color" content="#8A2A2B" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" />
+    @* AmSpec.Web.Shared (1 Jan 2027): theme before paint (light default, key md.theme), shared tokens / grid / toast, then MD's own CSS *@
+    <script src="@Assets["_content/AmSpec.Web.Shared/js/theme.js"]" data-key="md.theme"></script>
+    <link rel="stylesheet" href="@Assets["_content/AmSpec.Web.Shared/css/tokens.css"]" />
+    <link rel="stylesheet" href="@Assets["_content/AmSpec.Web.Shared/css/grid.css"]" />
+    <link rel="stylesheet" href="@Assets["_content/AmSpec.Web.Shared/css/toast.css"]" />
+    <link rel="stylesheet" href="@Assets["css/app.css"]" />
+    <link rel="stylesheet" href="@Assets["css/md.css"]" />
+    <script src="@Assets["js/md.js"]"></script>
+    <HeadOutlet @rendermode="InteractiveNoPrerender" />
+</head>
+<body>
+    <Routes @rendermode="InteractiveNoPrerender" />
+    <div id="blazor-error-ui">
+        Something went wrong on this page - the details are in the app console / log.
+        <a href="" class="reload">Reload</a> <a class="dismiss">✕</a>
+    </div>
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>
+
+@code {
+    // Interactive server everywhere; no prerender so pages load data once and sign-in redirects stay simple (same as LEMS).
+    private static readonly IComponentRenderMode InteractiveNoPrerender = new InteractiveServerRenderMode(prerender: false);
+}

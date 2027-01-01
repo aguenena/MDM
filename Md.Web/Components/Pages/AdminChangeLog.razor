@@ -1,0 +1,59 @@
+@page "/admin/change-log"
+@inherits MdPage
+
+<PageTitle>MD · Change log</PageTitle>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb">Admin / Change log</div>
+            <h1>Change log</h1>
+            <p>md.app_change_log · every change made through the app, newest first (last 1,000 matching).</p>
+        </div>
+    </div>
+    <div class="panel">
+        <div class="ph">
+            <div class="filters">
+                <div class="field"><label class="label">Table</label>
+                    <select @bind="_entity" @bind:after="ReloadAsync"><option value="">All</option>@foreach (var e in _entities) { <option value="@e">@e</option> }</select></div>
+                <div class="field"><label class="label">Key / user / value</label><input @bind="_q" @bind:after="ReloadAsync" placeholder="LOC-00110, map_sk, name" /></div>
+            </div>
+        </div>
+        <div class="tbl" style="max-height:calc(100vh - 300px);overflow:auto">
+            <table>
+                <thead><tr><th>When (UTC)</th><th>By</th><th>Table</th><th>Key</th><th>Field</th><th>Old</th><th>New</th><th>Reason</th></tr></thead>
+                <tbody>
+                    @foreach (var c in _rows)
+                    {
+                        <tr>
+                            <td class="mono">@c.ChangedUtc.ToString("yyyy-MM-dd HH:mm")</td><td>@c.ChangedBy</td><td class="mono">@c.Entity</td>
+                            <td class="mono">@if (c.Entity == "inf_location") { <a href="locations/@c.EntityKey">@c.EntityKey</a> } else { @c.EntityKey }</td>
+                            <td class="mono">@c.FieldName</td><td class="wraptext">@c.OldValue</td><td class="wraptext">@c.NewValue</td><td class="wraptext">@c.Reason</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            @if (_rows.Count == 0 && !Loading) { <div class="empty">No changes yet.</div> }
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<ChangeLog> _rows = new();
+    private List<string> _entities = new();
+    private string? _entity, _q;
+
+    protected override async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _entities = await db.ChangeLogs.Select(c => c.Entity).Distinct().OrderBy(x => x).ToListAsync();
+        var q = db.ChangeLogs.AsNoTracking();
+        if (!string.IsNullOrEmpty(_entity)) q = q.Where(c => c.Entity == _entity);
+        if (!string.IsNullOrWhiteSpace(_q))
+        {
+            var t = _q.Trim();
+            q = q.Where(c => c.EntityKey.Contains(t) || c.ChangedBy.Contains(t) || (c.NewValue ?? "").Contains(t) || (c.OldValue ?? "").Contains(t));
+        }
+        _rows = await q.OrderByDescending(c => c.ChangeId).Take(1000).ToListAsync();
+    }
+}

@@ -1,0 +1,18 @@
+/* MD additions on top of the shared AmSpec app.css (LEMS design) */
+.ro{color:var(--muted);font-size:.72rem;font-weight:500;margin-left:6px}
+.field input[disabled],.field select[disabled]{background:var(--sunken);color:var(--muted)}
+.geotree{list-style:none;margin:0;padding-left:0}
+.geotree ul{list-style:none;margin:0;padding-left:22px;border-left:1px dashed var(--line-strong);margin-left:8px}
+.geotree li{padding:3px 0}
+.geonode{display:inline-flex;gap:8px;align-items:center;padding:4px 8px;border-radius:var(--r);cursor:pointer}
+.geonode:hover,.geonode.on{background:var(--accent-weak)}
+.geonode .mono{font-size:.8rem}
+.cnt{font-family:var(--f-mono);font-size:.75rem;color:var(--faint)}
+.selbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:var(--accent-weak);border-bottom:1px solid var(--line)}
+.selbar b{font-family:var(--f-mono)}
+td.ck,th.ck{width:30px;text-align:center}
+.wraptext{white-space:normal;max-width:360px}
+.diff td.chg{background:var(--warn-weak)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+button.typecard{font:inherit;text-align:left;cursor:pointer}
+button.typecard.on{outline:2px solid var(--accent)}

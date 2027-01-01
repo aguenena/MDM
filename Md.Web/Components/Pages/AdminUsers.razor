@@ -1,0 +1,106 @@
+@page "/admin/users"
+@inherits MdPage
+@inject AdminService Admin
+
+<PageTitle>MD · Users &amp; roles</PageTitle>
+
+<div class="wrap">
+    <div class="head">
+        <div>
+            <div class="crumb">Admin / Users</div>
+            <h1>Users &amp; roles</h1>
+            <p>Sign-in is Entra ID; roles live here. Steward per source group, a global owner for the master record.</p>
+        </div>
+    </div>
+
+    @if (!Me.CanManageUsers)
+    {
+        <div class="empty">Only the System Administrator manages users.</div>
+    }
+    else
+    {
+        <div class="panel">
+            <div class="ph"><h2>Roles</h2></div>
+            <div class="pb">
+                <dl class="kv" style="text-align:left">
+                    @foreach (var r in Codes.Roles.All) { <dt>@Codes.Roles.Label(r)</dt><dd style="text-align:left;font-family:var(--f-body)">@Codes.Roles.Hint(r)</dd> }
+                </dl>
+            </div>
+            <div class="pb">
+                <div class="filters">
+                    <div class="field" style="min-width:260px"><label class="label">E-mail</label><input @bind="_email" type="email" placeholder="name@amspecgroup.com" /></div>
+                    <div class="field" style="min-width:200px"><label class="label">Name</label><input @bind="_name" /></div>
+                    <button class="btn primary" type="button" @onclick="AddAsync">Add user</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="ph"><h2>Users <span class="crumb">@_users.Count</span></h2></div>
+            <div class="tbl">
+                <table>
+                    <thead><tr><th>User</th><th>Roles</th><th>Last sign-in (UTC)</th><th>Grant</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var u in _users)
+                        {
+                            <tr class="vtop @(u.IsActive ? null : "muted")">
+                                <td><b>@u.DisplayName</b><div class="crumb">@u.Email</div></td>
+                                <td>
+                                    @foreach (var r in u.Roles.OrderBy(r => Array.IndexOf(Codes.Roles.All, r.RoleCode)))
+                                    {
+                                        <span class="chip info" style="margin:2px">@Codes.Roles.Label(r.RoleCode)@(r.Scope == "*" ? "" : " · " + r.Scope)
+                                            <button class="chip btnchip info" type="button" title="Remove" @onclick="@(() => RevokeAsync(u, r))">✕</button></span>
+                                    }
+                                    @if (u.Roles.Count == 0) { <span class="chip warn">No role - access pending</span> }
+                                </td>
+                                <td class="mono">@u.LastSignInUtc?.ToString("yyyy-MM-dd HH:mm")</td>
+                                <td>
+                                    <div class="filters">
+                                        <select @bind="_grant[u.UserId].Role">
+                                            @foreach (var r in Codes.Roles.All) { <option value="@r">@Codes.Roles.Label(r)</option> }
+                                        </select>
+                                        @if (_grant[u.UserId].Role == Codes.Roles.Steward)
+                                        {
+                                            <select @bind="_grant[u.UserId].Scope">
+                                                <option value="*">All sources</option>
+                                                @foreach (var g in _groups) { <option value="@g">@g</option> }
+                                            </select>
+                                        }
+                                        <button class="btn sm" type="button" @onclick="@(() => GrantAsync(u))">Grant</button>
+                                    </div>
+                                </td>
+                                <td class="r"><button class="btn sm ghost" type="button" @onclick="@(() => ActiveAsync(u))">@(u.IsActive ? "Disable" : "Enable")</button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private sealed class Grant { public string Role { get; set; } = Codes.Roles.Viewer; public string Scope { get; set; } = "*"; }
+    private List<AppUser> _users = new();
+    private List<string> _groups = new();
+    private Dictionary<int, Grant> _grant = new();
+    private string? _email, _name;
+
+    protected override async Task LoadAsync()
+    {
+        if (!Me.CanManageUsers) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _users = await db.Users.AsNoTracking().Include(u => u.Roles).OrderByDescending(u => u.IsActive).ThenBy(u => u.DisplayName).ToListAsync();
+        _groups = await db.SourceSystems.Where(s => s.SourceGroup != null).Select(s => s.SourceGroup!).Distinct().OrderBy(g => g).ToListAsync();
+        foreach (var u in _users) _grant.TryAdd(u.UserId, new Grant());
+    }
+
+    private async Task AddAsync()
+    {
+        if (await RunAsync(() => Admin.AddUserAsync(_email ?? "", _name ?? ""), "User added - now grant a role.")) { _email = null; _name = null; }
+    }
+
+    private Task GrantAsync(AppUser u) => RunAsync(() => Admin.GrantAsync(u.UserId, _grant[u.UserId].Role, _grant[u.UserId].Scope), "Role granted.");
+    private Task RevokeAsync(AppUser u, AppUserRole r) => RunAsync(() => Admin.RevokeAsync(u.UserId, r.RoleCode, r.Scope), "Role removed.");
+    private Task ActiveAsync(AppUser u) => RunAsync(() => Admin.SetActiveAsync(u.UserId, !u.IsActive), u.IsActive ? "User disabled." : "User enabled.");
+}

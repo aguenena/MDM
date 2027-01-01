@@ -1,0 +1,22 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+appsettings.Local.json
+appsettings.*.local.json
+build_log.txt
+deploy_log.txt
+.fuse_hidden*
+*.zip
+publish/
+TestResults/
+
+# Code only. SQL scripts, docs, Excel data live outside the repo in C:\Amr\SW\MDM
+sql/
+doc/
+*.md
+*.xlsx
+*.xls
+*.csv
+*.bak

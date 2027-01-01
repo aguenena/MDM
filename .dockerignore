@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/.vs/
+**/*.user
+**/appsettings.Local.json
+**/appsettings.Development.json
+publish/
+*.bat
+build_log.txt
+deploy_log.txt
+*.ps1

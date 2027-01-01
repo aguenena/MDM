@@ -1,0 +1,133 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject CurrentUser Me
+@inject AppEvents Events
+@inject IDbContextFactory<MdDbContext> DbFactory
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="app">
+    <aside class="side">
+        <a class="side-brand" href="" title="MD home">
+            <img src="img/amspec-logo.png" alt="AmSpec" />
+            <span>Master Data Management</span>
+        </a>
+        <nav class="rail" aria-label="Main">
+            <div class="grp">
+                <div class="label">Overview</div>
+                <NavLink class="nv" ActiveClass="on" href="" Match="NavLinkMatch.All"><Icon Name="home" /><span>Home</span></NavLink>
+            </div>
+            @* one group per master-data domain; Locations is the first *@
+            <div class="grp">
+                <div class="label">Locations</div>
+                <NavLink class="nv" ActiveClass="on" href="locations" Match="NavLinkMatch.All" title="Golden record"><Icon Name="pin" /><span>Locations</span>@Badge(_c.Locations, always: true)</NavLink>
+                @if (Me.CanEditLocations)
+                {
+                    <NavLink class="nv sub" ActiveClass="on" href="locations/new"><Icon Name="plus" /><span>New location</span></NavLink>
+                }
+                <NavLink class="nv" ActiveClass="on" href="locations/crosswalk" title="Source values waiting for review"><Icon Name="link" /><span>Crosswalk review</span>@Badge(_c.ToReview, alert: true)</NavLink>
+                <NavLink class="nv" ActiveClass="on" href="locations/report" title="Every location with its mapping values in each source"><Icon Name="chart" /><span>Mapping report</span></NavLink>
+                <NavLink class="nv" ActiveClass="on" href="locations/geography"><Icon Name="globe" /><span>Geography</span></NavLink>
+            </div>
+            <div class="grp">
+                <div class="label">Reference</div>
+                <NavLink class="nv" ActiveClass="on" href="reference/countries"><Icon Name="db" /><span>Countries</span></NavLink>
+                <NavLink class="nv sub" ActiveClass="on" href="reference/regions"><Icon Name="list" /><span>Regions &amp; areas</span></NavLink>
+                <NavLink class="nv sub" ActiveClass="on" href="reference/legal-entities"><Icon Name="contract" /><span>Legal entities</span></NavLink>
+                <NavLink class="nv sub" ActiveClass="on" href="reference/teams"><Icon Name="users" /><span>Teams</span></NavLink>
+                <NavLink class="nv sub" ActiveClass="on" href="reference/source-systems"><Icon Name="layers" /><span>Source systems</span></NavLink>
+                <NavLink class="nv sub" ActiveClass="on" href="reference/survivorship"><Icon Name="target" /><span>Survivorship</span></NavLink>
+                <NavLink class="nv sub" ActiveClass="on" href="reference/dq-rules"><Icon Name="shield" /><span>DQ rules</span></NavLink>
+            </div>
+            <div class="grp">
+                <div class="label">Admin</div>
+                <NavLink class="nv" ActiveClass="on" href="admin/change-log"><Icon Name="history" /><span>Change log</span></NavLink>
+                @if (Me.CanManageUsers)
+                {
+                    <NavLink class="nv" ActiveClass="on" href="admin/users"><Icon Name="users" /><span>Users &amp; roles</span></NavLink>
+                }
+                @if (Me.IsSystemAdmin)
+                {
+                    <NavLink class="nv" ActiveClass="on" href="about"><Icon Name="layers" /><span>About MD</span></NavLink>
+                }
+            </div>
+        </nav>
+        <div class="side-foot">MD @("v" + CurrentUser.AppVersion) · AmspecMDM.md</div>
+    </aside>
+
+    <div class="main-col">
+        <header class="top">
+            <form class="gsearch" role="search" @onsubmit="SearchAsync">
+                <Icon Name="search" Plain="true" />
+                <input @bind="_q" placeholder="LOC- code, legacy code, AIMS office id, name" aria-label="Find a location" />
+            </form>
+            <div class="spacer"></div>
+            <button class="themebtn" type="button" onclick="md.cycleTheme()" title="Switch theme (Auto / Light / Dark)"><Icon Name="theme" Plain="true" /><span id="themeLbl">Auto</span></button>
+            <div class="user">
+                <div class="avatar">@Me.Initials</div>
+                <span>@Me.Name · @Me.RoleText</span>
+                <a class="linkbtn" href="auth/signout">Sign out</a>
+            </div>
+        </header>
+        <main>
+            @Body
+            <footer class="foot">MD · Master Data Management · AmSpec</footer>
+        </main>
+    </div>
+</div>
+<ToastHost />
+
+@code {
+    private string? _q;
+    private (int Locations, int ToReview) _c;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Me.EnsureAsync();
+        Events.DataChanged += OnChanged;
+        await LoadCountsAsync();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await JS.InvokeVoidAsync("md.refreshTheme");
+    }
+
+    private void OnChanged() => _ = InvokeAsync(async () => { await LoadCountsAsync(); StateHasChanged(); });
+
+    private async Task LoadCountsAsync()
+    {
+        if (!Me.HasAccess) return;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var ops = Codes.LocationClass.Operating.ToList();
+            _c = (await db.Locations.CountAsync(l => ops.Contains(l.LocationClass) && l.LifecycleStatus != "Closed"),
+                  await db.Sources.CountAsync(s => s.Status == "TO_REVIEW" || s.Status == "UNMAPPED"));
+        }
+        catch { /* counters are cosmetic - never break the shell */ }
+    }
+
+    private RenderFragment Badge(int n, bool alert = false, bool always = false) => __builder =>
+    {
+        if (n > 0 || always)
+        {
+            <span class="nbadge @(alert ? "alert" : "")">@n.ToString("N0")</span>
+        }
+    };
+
+    private async Task SearchAsync()
+    {
+        var q = (_q ?? "").Trim();
+        if (q.Length == 0) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var id = int.TryParse(q, out var n) ? n : (int?)null;
+        var hits = await db.Locations.AsNoTracking()
+            .Where(l => l.LocationCode == q || l.LegacyLocationCode == q || (id != null && l.AimsOfficeId == id) || l.LocationName == q)
+            .Select(l => l.LocationCode).Take(2).ToListAsync();
+        if (hits.Count == 1) Nav.NavigateTo($"locations/{hits[0]}");
+        else Nav.NavigateTo($"locations?q={Uri.EscapeDataString(q)}");
+    }
+
+    public void Dispose() => Events.DataChanged -= OnChanged;
+}

@@ -1,0 +1,139 @@
+@typeparam T where T : class, new()
+@* One shared editor for the thin reference lists (countries, regions, legal entities, teams, source systems, survivorship, DQ rules). *@
+
+<div class="panel">
+    <div class="ph">
+        <h2>@Title <span class="crumb">@Rows.Count</span></h2>
+        <div class="filters">
+            <input placeholder="Filter" @bind="_q" @bind:event="oninput" style="min-width:200px" />
+            @if (CanEdit) { <button class="btn sm primary" type="button" @onclick="Add">Add</button> }
+        </div>
+    </div>
+    @if (Note != null) { <div class="pb crumb" style="padding-bottom:0">@Note</div> }
+    <div class="tbl" style="max-height:calc(100vh - 300px);overflow:auto">
+        <table>
+            <thead><tr>@foreach (var c in Cols) { <th class="@(c.Kind == RefKind.Int ? "r" : null)">@c.Label</th> }<th></th></tr></thead>
+            <tbody>
+                @foreach (var r in Visible)
+                {
+                    <tr>
+                        @foreach (var c in Cols)
+                        {
+                            var v = Prop(c).GetValue(r);
+                            <td class="@(c.IsKey ? "mono" : null) @(c.Kind == RefKind.Int ? "r num" : null) @(c.Wide ? "wraptext" : null)">
+                                @if (c.Kind == RefKind.Bool) { @(v is true ? "Yes" : "") }
+                                else if (c.IsKey) { <b>@v</b> }
+                                else { @v }
+                            </td>
+                        }
+                        <td class="r" style="white-space:nowrap">
+                            @if (CanEdit)
+                            {
+                                <button class="btn sm" type="button" @onclick="@(() => Edit(r))">Edit</button>
+                                @if (OnDelete != null) { <button class="btn sm ghost" type="button" @onclick="@(() => OnDelete(r))">Delete</button> }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        @if (!Visible.Any()) { <div class="empty">@(Rows.Count == 0 ? EmptyText : "Nothing matches the filter.")</div> }
+    </div>
+</div>
+
+@if (_row != null)
+{
+    <div class="dialog"><div class="panel">
+        <div class="ph"><h2>@(_isNew ? "Add" : "Edit") · @Title</h2></div>
+        <div class="pb stack">
+            <div class="form">
+                @foreach (var c in Cols)
+                {
+                    var p = Prop(c);
+                    var cur = p.GetValue(_row);
+                    <div class="field @(c.Wide ? "span4" : c.Kind == RefKind.Text ? "span2" : null) @(c.Kind == RefKind.Bool ? "inline" : null)">
+                        @if (c.Kind == RefKind.Bool)
+                        {
+                            <input type="checkbox" checked="@(cur is true)" @onchange="@(e => p.SetValue(_row!, (bool)e.Value!))" id="@($"rf_{c.Prop}")" />
+                            <label for="@($"rf_{c.Prop}")">@c.Label</label>
+                        }
+                        else
+                        {
+                            <label class="label">@c.Label @if (c.Required) { <span class="req">*</span> }</label>
+                            @if (c.Options != null)
+                            {
+                                <select value="@(cur?.ToString() ?? "")" disabled="@(c.IsKey && !_isNew)" @onchange="@(e => Set(p, e.Value))">
+                                    <option value="">—</option>
+                                    @foreach (var o in c.Options) { <option value="@o.Value">@o.Text</option> }
+                                </select>
+                            }
+                            else
+                            {
+                                <input type="@(c.Kind == RefKind.Int ? "number" : "text")" value="@cur" disabled="@(c.IsKey && !_isNew)" maxlength="@(c.Max > 0 ? c.Max : 4000)"
+                                       @onchange="@(e => Set(p, e.Value))" />
+                            }
+                            @if (c.Hint != null) { <span class="hint">@c.Hint</span> }
+                        }
+                    </div>
+                }
+            </div>
+            <div class="btns"><button class="btn" type="button" @onclick="@(() => _row = null)">Cancel</button>
+                <button class="btn primary" type="button" @onclick="SaveAsync">Save</button></div>
+        </div>
+    </div></div>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public List<T> Rows { get; set; } = new();
+    [Parameter, EditorRequired] public List<RefCol> Cols { get; set; } = new();
+    /// <summary>Save (row, isNew); returns true when saved (the dialog closes).</summary>
+    [Parameter, EditorRequired] public Func<T, bool, Task<bool>> OnSave { get; set; } = null!;
+    [Parameter] public Func<T, Task>? OnDelete { get; set; }
+    [Parameter] public bool CanEdit { get; set; }
+    [Parameter] public string? Note { get; set; }
+    [Parameter] public string EmptyText { get; set; } = "No rows.";
+
+    private string? _q;
+    private T? _row;
+    private bool _isNew;
+    private static readonly Dictionary<string, System.Reflection.PropertyInfo> Props = typeof(T).GetProperties().ToDictionary(p => p.Name);
+
+    private static System.Reflection.PropertyInfo Prop(RefCol c) => Props[c.Prop];
+
+    private IEnumerable<T> Visible => string.IsNullOrWhiteSpace(_q) ? Rows
+        : Rows.Where(r => Cols.Any(c => (Prop(c).GetValue(r)?.ToString() ?? "").Contains(_q.Trim(), StringComparison.OrdinalIgnoreCase)));
+
+    private void Add() { _row = new T(); _isNew = true; }
+
+    private void Edit(T r)
+    {
+        var copy = new T();
+        foreach (var p in Props.Values.Where(p => p.CanWrite)) p.SetValue(copy, p.GetValue(r));
+        _row = copy;
+        _isNew = false;
+    }
+
+    private void Set(System.Reflection.PropertyInfo p, object? raw)
+    {
+        if (_row == null) return;
+        var s = raw?.ToString();
+        var t = Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType;
+        if (t == typeof(int))
+        {
+            if (int.TryParse(s, out var n)) p.SetValue(_row, n);
+            else if (Nullable.GetUnderlyingType(p.PropertyType) != null) p.SetValue(_row, null);
+        }
+        else p.SetValue(_row, string.IsNullOrWhiteSpace(s) ? (IsNullable(p) ? null : "") : s.Trim());
+    }
+
+    private static bool IsNullable(System.Reflection.PropertyInfo p) =>
+        new System.Reflection.NullabilityInfoContext().Create(p).WriteState == System.Reflection.NullabilityState.Nullable;
+
+    private async Task SaveAsync()
+    {
+        foreach (var c in Cols.Where(c => c.Required))
+            if (string.IsNullOrWhiteSpace(Prop(c).GetValue(_row)?.ToString())) return;
+        if (await OnSave(_row!, _isNew)) _row = null;
+    }
+}
