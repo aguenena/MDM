@@ -3,7 +3,7 @@
 #   az acr build -r <acr-name> -t mdweb:1.0.0 .
 
 # ---------- build ----------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 # Copy ALL sources before restore: .NET 10 only adds the package that carries
 # _framework/blazor.web.js when .razor files exist at restore time (else blank page).
