@@ -15,7 +15,7 @@ RUN dotnet publish Md.Web/Md.Web.csproj -c Release -o /app/publish /p:UseAppHost
  && test -n "$(find /app/publish/wwwroot/_framework -name 'blazor.web*.js' 2>/dev/null)"
 
 # ---------- runtime ----------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS final
 # fonts for ClosedXML column sizing in the Excel exports
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core \
